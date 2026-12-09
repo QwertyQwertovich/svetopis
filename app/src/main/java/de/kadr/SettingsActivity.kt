@@ -166,6 +166,6 @@ class SettingsActivity : Activity() {
             chips += c
             row.addView(c, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(6f) })
         }
-        return row
+        return HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
     }
 }
