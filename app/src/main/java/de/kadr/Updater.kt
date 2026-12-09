@@ -36,7 +36,21 @@ object Updater {
         return false
     }
 
-    private fun fetchLatest(): Release? {
+    private fun fetchLatest(): Release? = runCatching { fetchApi() }.getOrNull() ?: fetchRedirect()
+
+    /** No API quota needed: github.com/.../releases/latest redirects to /releases/tag/vX.Y */
+    private fun fetchRedirect(): Release? {
+        val c = URL("https://github.com/$REPO/releases/latest").openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false
+        c.connectTimeout = 8000; c.readTimeout = 8000
+        try {
+            val loc = c.getHeaderField("Location") ?: return null
+            val tag = loc.substringAfterLast("/tag/", "").takeIf { it.isNotEmpty() } ?: return null
+            return Release(tag.trimStart('v'), "", "https://github.com/$REPO/releases/download/$tag/Svetopis.apk", 0)
+        } finally { c.disconnect() }
+    }
+
+    private fun fetchApi(): Release? {
         val c = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
         c.setRequestProperty("Accept", "application/vnd.github+json")
         c.connectTimeout = 8000; c.readTimeout = 8000
@@ -70,7 +84,7 @@ object Updater {
                     else -> AlertDialog.Builder(act)
                         .setTitle("Доступна версия ${r.version}")
                         .setMessage("Сейчас установлена $cur." + (if (r.notes.isNotBlank()) "\n\n${r.notes.take(1200)}" else "") +
-                            "\n\nРазмер: %.1f МБ".format(r.size / 1048576.0))
+                            (if (r.size > 0) "\n\nРазмер: %.1f МБ".format(r.size / 1048576.0) else ""))
                         .setPositiveButton("Обновить") { _, _ -> download(act, r) }
                         .setNeutralButton("Пропустить") { _, _ -> sp.edit().putString("skip", r.version).apply() }
                         .setNegativeButton("Позже", null)
