@@ -1,0 +1,761 @@
+package de.kadr
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.SurfaceTexture
+import android.graphics.drawable.GradientDrawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.hardware.camera2.CaptureResult
+import android.media.MediaActionSound
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.*
+import android.widget.*
+import kotlin.math.*
+
+class MainActivity : Activity() {
+
+    private lateinit var cam: CameraController
+    private lateinit var store: ProfileStore
+    private lateinit var settings: AppSettings
+    private lateinit var profiles: MutableList<Profile>
+    private var profIdx = 0
+    private val prof get() = profiles[profIdx.coerceIn(0, profiles.size - 1)]
+
+    private lateinit var texture: TextureView
+    private lateinit var overlay: OverlayView
+    private lateinit var hist: HistogramView
+    private lateinit var readout: TextView
+    private lateinit var countdown: TextView
+    private lateinit var evDial: DialView
+    private lateinit var sDial: DialView
+    private lateinit var isoDial: DialView
+    private lateinit var focusSeek: SeekBar
+    private lateinit var thumb: ImageView
+    private lateinit var shutterBtn: View
+    private lateinit var moduleRow: LinearLayout
+    private lateinit var profileRow: LinearLayout
+    private val fmtChips = HashMap<Fmt, Chip>()
+    private lateinit var gridChip: Chip; private lateinit var histChip: Chip; private lateinit var levelChip: Chip
+    private lateinit var wbChip: Chip; private lateinit var timerChip: Chip; private lateinit var afChip: Chip; private lateinit var meterChip: Chip
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
+    private var fmt = Fmt.JPEG
+    private var moduleIdx = 0
+    private var deviceRot = 0
+    private var timer = 0
+    private var wb = Wb.AUTO
+    private var metering = Metering.MATRIX
+    private var ev = 0.0
+    private var manualT: Double? = null
+    private var manualIso: Double? = null
+    private var tapMeter = false // exposure measured at the tapped point
+    private var aeLock = false
+    private var spotX = 0.5f; private var spotY = 0.5f
+    private var lastUri: Uri? = null
+    private var opened = false
+    private var shooting = false
+
+    // exposure estimate: log of required t*ISO for the scene
+    private var logE = ln(1 / 60.0 * 200)
+    private var shot = Shot(1 / 60.0, 200.0)
+    private var offStops = 0.0
+
+    private val sound = MediaActionSound()
+    private lateinit var sensors: SensorManager
+    private lateinit var orient: OrientationEventListener
+
+    // ------------------------------------------------------------------ lifecycle
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        store = ProfileStore(this)
+        settings = AppSettings(this)
+        profiles = store.load()
+        profIdx = store.selected.coerceIn(0, profiles.size - 1)
+        fmt = runCatching { Fmt.valueOf(prefs.getString("fmt", "JPEG")!!) }.getOrDefault(Fmt.JPEG)
+        moduleIdx = prefs.getInt("module", 0)
+        sound.load(MediaActionSound.SHUTTER_CLICK)
+        cam = CameraController(this)
+        moduleIdx = moduleIdx.coerceIn(0, cam.modules.size - 1)
+        buildUi()
+        applyProfile(false)
+        sensors = getSystemService(SENSOR_SERVICE) as SensorManager
+        orient = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(o: Int) {
+                if (o == ORIENTATION_UNKNOWN) return
+                deviceRot = ((o + 45) / 90 * 90) % 360
+            }
+        }
+        cam.onOpened = { m -> opened = true; onModuleOpened(m) }
+        cam.onError = { msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+        cam.onFocusState = { st -> onAf(st) }
+        cam.onShutter = { if (settings.sound) sound.play(MediaActionSound.SHUTTER_CLICK); overlay.flash() }
+        cam.thumbProvider = { if (texture.isAvailable) texture.getBitmap(192, 256) else null }
+        cam.onSaved = { uri, raw, bytes -> onSaved(uri, raw, bytes) }
+        val need = ArrayList<String>()
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) need += Manifest.permission.CAMERA
+        if (settings.geo && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            need += Manifest.permission.ACCESS_FINE_LOCATION; need += Manifest.permission.ACCESS_COARSE_LOCATION
+        }
+        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1)
+        if (settings.autoUpdate) Updater.check(this, true)
+    }
+
+    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+        else Toast.makeText(this, "Нужен доступ к камере", Toast.LENGTH_LONG).show()
+        startLocation()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        profiles = store.load()
+        profIdx = store.selected.coerceIn(0, profiles.size - 1)
+        if (!profiles[profIdx].visible) { profIdx = profiles.indexOfFirst { it.visible }.coerceAtLeast(0); store.selected = profIdx }
+        cam.setJpeg(settings.jpegQuality, settings.noise, settings.sharp)
+        cam.fixRawColor = settings.fixRaw
+        cam.maxJpegBytes = settings.maxJpegMb * 1024L * 1024L
+        startLocation()
+        buildProfileRow(); applyProfile(false)
+        loadLastThumb()
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let {
+            sensors.registerListener(gravity, it, SensorManager.SENSOR_DELAY_UI)
+        }
+        orient.enable()
+        if (texture.isAvailable) openCamera()
+        ui.post(meterLoop)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensors.unregisterListener(gravity)
+        stopLocation()
+        orient.disable()
+        ui.removeCallbacks(meterLoop)
+        cam.stopHold()
+        cam.close(); opened = false
+    }
+
+    override fun onDestroy() { super.onDestroy(); cam.release(); sound.release() }
+
+    private fun openCamera() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        val st = texture.surfaceTexture ?: return
+        opened = false
+        cam.open(cam.modules[moduleIdx], st)
+    }
+
+    private val gravity = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
+            overlay.pitch = Math.toDegrees(atan2(z.toDouble(), sqrt((x * x + y * y).toDouble()))).toFloat()
+            overlay.roll = Math.toDegrees(atan2(-x.toDouble(), y.toDouble())).toFloat()
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private fun dpi(v: Float) = dp(v).roundToInt()
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK) }
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom); ins
+        }
+
+        // ---- top bar
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpi(8f), dpi(6f), dpi(8f), dpi(6f))
+        }
+        val seg = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(0xFF2A2A2A.toInt()) }
+        }
+        for (f in Fmt.values()) {
+            val c = Chip(this, f.label).apply { setOnClickListener { setFormat(f, true) } }
+            fmtChips[f] = c; seg.addView(c)
+        }
+        top.addView(seg)
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        gridChip = Chip(this, "#").apply { setOnClickListener { on = !on; this@MainActivity.overlay.grid = on; prefs.edit().putBoolean("grid", on).apply() } }
+        histChip = Chip(this, "▟").apply { setOnClickListener { on = !on; hist.visibility = if (on) View.VISIBLE else View.GONE; prefs.edit().putBoolean("hist", on).apply() } }
+        levelChip = Chip(this, "⊖").apply { setOnClickListener { on = !on; this@MainActivity.overlay.level = on; prefs.edit().putBoolean("level", on).apply() } }
+        for (c in listOf(gridChip, histChip, levelChip)) {
+            top.addView(c, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(6f) })
+        }
+        root.addView(top)
+
+        // ---- preview
+        val sw = resources.displayMetrics.widthPixels
+        val pv = FrameLayout(this)
+        texture = TextureView(this)
+        texture.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, h: Int) { openCamera() }
+            override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, h: Int) {}
+            override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = true
+            override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
+        }
+        pv.addView(texture, FrameLayout.LayoutParams(-1, -1))
+        overlay = OverlayView(this)
+        pv.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        hist = HistogramView(this)
+        pv.addView(hist, FrameLayout.LayoutParams(dpi(132f), dpi(72f)).apply { leftMargin = dpi(8f); topMargin = dpi(8f) })
+        countdown = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 96f; gravity = Gravity.CENTER; setShadowLayer(12f, 0f, 0f, Color.BLACK)
+        }
+        pv.addView(countdown, FrameLayout.LayoutParams(-1, -1))
+
+        val bottomOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        focusSeek = SeekBar(this).apply {
+            max = 1000; visibility = View.GONE
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) { if (u) cam.manualFocus(focusFromSeek(p)) }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        bottomOverlay.addView(focusSeek, LinearLayout.LayoutParams(-1, dpi(36f)))
+        readout = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 15f; gravity = Gravity.CENTER
+            setShadowLayer(6f, 0f, 0f, Color.BLACK); typeface = android.graphics.Typeface.MONOSPACE
+            setPadding(0, dpi(2f), 0, dpi(4f))
+        }
+        bottomOverlay.addView(readout)
+        moduleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(8f)) }
+        cam.modules.forEachIndexed { i, m ->
+            val c = Chip(this, m.label).apply { setOnClickListener { switchModule(i) }; textSize = 13f }
+            (c.background as GradientDrawable).alpha = 210
+            moduleRow.addView(c, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(3f); rightMargin = dpi(3f) })
+        }
+        bottomOverlay.addView(moduleRow)
+        pv.addView(bottomOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
+        afChip = Chip(this, "").apply { setOnClickListener { cycleFocus() } }
+        meterChip = Chip(this, "").apply { setOnClickListener {
+            tapMeter = false
+            metering = Metering.values()[(metering.ordinal + 1) % Metering.values().size]
+            Toast.makeText(this@MainActivity, when (metering) {
+                Metering.MATRIX -> "Матрица: яркость по всему кадру"
+                Metering.CENTER -> "Центр: в основном середина кадра"
+                Metering.SPOT -> "Точка: маленький круг в центре или там, куда тапнул"
+                Metering.HIGHLIGHT -> "Без пересвета: как матрица, но самые яркие места (небо) не выбиваются в белое"
+            }, Toast.LENGTH_SHORT).show()
+            refreshChips()
+        } }
+        wbChip = Chip(this, "").apply { setOnClickListener { setWb(Wb.values()[(wb.ordinal + 1) % Wb.values().size]) } }
+        timerChip = Chip(this, "").apply {
+            setOnClickListener { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 }; refreshChips() }
+            setOnLongClickListener { askTimer(); true }
+        }
+        for (c in listOf(afChip, meterChip, wbChip, timerChip)) {
+            c.textSize = 13f
+            (c.background as GradientDrawable).alpha = 200
+            side.addView(c, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dpi(6f) })
+        }
+        pv.addView(side, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = dpi(8f); rightMargin = dpi(8f) })
+
+        val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapUp(e: MotionEvent): Boolean { tapPreview(e.x, e.y); return true }
+            override fun onDoubleTap(e: MotionEvent): Boolean { resetFocus(); return true }
+            override fun onLongPress(e: MotionEvent) {
+                aeLock = !aeLock
+                overlay.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                updateReadout()
+            }
+        })
+        overlay.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
+        root.addView(pv, LinearLayout.LayoutParams(sw, sw * 4 / 3))
+
+        // ---- controls
+        val ctl = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+
+        evDial = DialView(this, "ЭКСПОКОРР.", false).apply {
+            badgeText = "0"
+            format = { Fmt3.ev(it) }
+            isMajor = { abs(it - it.roundToInt()) < 1e-6 }
+            setValues(DoubleArray(19) { (it - 9) / 3.0 }, 0.0)
+            onManual = { v -> ev = v; recompute() }
+            onAuto = { ev = 0.0; setManual(0.0); recompute() }
+        }
+        sDial = DialView(this, "ВЫДЕРЖКА", true).apply {
+            format = { Fmt3.shutter(it) }
+            isMajor = { abs(log2(it) - log2(it).roundToInt()) < 0.02 }
+            onManual = { v -> manualT = v; recompute() }
+            onAuto = { manualT = null; recompute() }
+        }
+        isoDial = DialView(this, "ISO", true).apply {
+            format = { Fmt3.iso(it) }
+            isMajor = { abs(log2(it / 100) - log2(it / 100).roundToInt()) < 0.02 }
+            onManual = { v -> manualIso = v; recompute() }
+            onAuto = { manualIso = null; recompute() }
+        }
+        for (d in listOf(sDial, isoDial, evDial)) {
+            ctl.addView(d, LinearLayout.LayoutParams(-1, dpi(46f)).apply { topMargin = dpi(2f) })
+        }
+
+        val profLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(8f), 0, 0, 0) }
+        val add = Chip(this, "＋ профиль").apply { textSize = 13f; on = false; setOnClickListener { editProfile(-1) } }
+        add.accent = 0xFF5CE07A.toInt()
+        profLine.addView(add, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(6f) })
+        val ps = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        profileRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dpi(8f), 0, dpi(8f), 0) }
+        ps.addView(profileRow)
+        profLine.addView(ps, LinearLayout.LayoutParams(0, -2, 1f))
+        ctl.addView(profLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(8f) })
+
+        val bottom = FrameLayout(this)
+        thumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply { cornerRadius = dp(10f); setColor(0xFF2A2A2A.toInt()) }
+            clipToOutline = true
+            setOnClickListener { openLast() }
+        }
+        bottom.addView(thumb, FrameLayout.LayoutParams(dpi(54f), dpi(54f), Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = dpi(28f) })
+        shutterBtn = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(dpi(5f), 0xFF777777.toInt())
+            }
+        }
+        setupShutter()
+        bottom.addView(shutterBtn, FrameLayout.LayoutParams(dpi(76f), dpi(76f), Gravity.CENTER))
+        val edit = Chip(this, "⚙").apply { textSize = 18f; setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) } }
+        bottom.addView(edit, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dpi(28f) })
+        ctl.addView(bottom, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        root.addView(ctl, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+
+        gridChip.on = prefs.getBoolean("grid", true); overlay.grid = gridChip.on
+        histChip.on = prefs.getBoolean("hist", true); hist.visibility = if (histChip.on) View.VISIBLE else View.GONE
+        levelChip.on = prefs.getBoolean("level", true); overlay.level = levelChip.on
+        setFormat(fmt, false)
+        refreshModules()
+        buildProfileRow()
+    }
+
+    private fun buildProfileRow() {
+        if (!::profileRow.isInitialized) return
+        profileRow.removeAllViews()
+        profiles.forEachIndexed { i, p ->
+            if (!p.visible) return@forEachIndexed
+            val c = Chip(this, p.name).apply {
+                on = i == profIdx
+                setOnClickListener { profIdx = i; store.selected = i; buildProfileRow(); applyProfile(true) }
+                setOnLongClickListener { editProfile(i); true }
+            }
+            profileRow.addView(c, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(6f) })
+        }
+    }
+
+    private fun editProfile(i: Int) {
+        startActivity(Intent(this, ProfileEditorActivity::class.java)
+            .putExtra("index", i)
+            .putExtra("limits", cam.module.let { doubleArrayOf(it.tMin, it.tMax, it.isoMin, it.isoMax) }))
+    }
+
+    private fun applyProfile(fromTap: Boolean) {
+        if (!::readout.isInitialized) return
+        val p = prof
+        ev = p.ev
+        metering = p.metering
+        setWb(p.wb)
+        p.format?.let { setFormat(it, false) }
+        manualT = null; manualIso = null
+        evDial.setManual(ev); sDial.setAuto(); isoDial.setAuto()
+        refreshChips(); recompute()
+        if (fromTap) Toast.makeText(this, "Профиль: ${p.name}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun setFormat(f: Fmt, save: Boolean) {
+        fmt = f
+        fmtChips.forEach { (k, c) -> c.on = k == f }
+        if (save) prefs.edit().putString("fmt", f.name).apply()
+    }
+
+    private fun setWb(w: Wb) { wb = w; cam.setWb(w.mode); if (::wbChip.isInitialized) refreshChips() }
+
+    private fun refreshChips() {
+        wbChip.text = wb.label
+        timerChip.text = if (timer == 0) "⏱ выкл" else "⏱ ${timer}с"
+        afChip.text = when {
+            cam.isManualFocus -> "MF"
+            afLocked -> "AF●"
+            else -> "AF-C"
+        }
+        meterChip.text = if (tapMeter) "◉ по тапу" else metering.label
+        overlay.spotMode = metering == Metering.SPOT || tapMeter
+        updateReadout()
+    }
+
+    private fun refreshModules() {
+        for (i in 0 until moduleRow.childCount) (moduleRow.getChildAt(i) as Chip).on = i == moduleIdx
+    }
+
+    private fun switchModule(i: Int) {
+        if (i == moduleIdx || shooting) return
+        moduleIdx = i
+        prefs.edit().putInt("module", i).apply()
+        refreshModules()
+        afLocked = false; focusSeek.visibility = View.GONE; overlay.hideFocus()
+        spotX = 0.5f; spotY = 0.5f; tapMeter = false
+        openCamera()
+    }
+
+    private fun onModuleOpened(m: Module) {
+        refreshDials(); refreshChips()
+        if (fmt != Fmt.JPEG && !cam.rawAvailable) Toast.makeText(this, "RAW недоступен на этом модуле", Toast.LENGTH_SHORT).show()
+        cam.setPreviewExposure(shot)
+    }
+
+    // ------------------------------------------------------------------ focus
+
+    private var afLocked = false
+
+    private fun tapPreview(x: Float, y: Float) {
+        val nx = x / overlay.width; val ny = y / overlay.height
+        spotX = nx; spotY = ny
+        tapMeter = true; aeLock = false
+        overlay.showFocus(x, y)
+        if (!cam.isManualFocus) { cam.tapFocus(nx, ny); afLocked = true; refreshChips() }
+    }
+
+    private fun resetFocus() {
+        afLocked = false; spotX = 0.5f; spotY = 0.5f; tapMeter = false
+        overlay.hideFocus(); focusSeek.visibility = View.GONE
+        cam.continuousFocus(); refreshChips()
+    }
+
+    private fun cycleFocus() {
+        when {
+            cam.isManualFocus -> resetFocus()
+            else -> {
+                val m = cam.module
+                if (m.minFocus <= 0f) { Toast.makeText(this, "У этого модуля фиксированный фокус", Toast.LENGTH_SHORT).show(); return }
+                focusSeek.visibility = View.VISIBLE
+                focusSeek.progress = seekFromFocus(cam.lastFocusDistance)
+                cam.manualFocus(cam.lastFocusDistance)
+                overlay.hideFocus(); afLocked = false
+                refreshChips()
+            }
+        }
+    }
+
+    // slider left = infinity, right = closest; quadratic so far distances get more room
+    private fun focusFromSeek(p: Int): Float { val s = p / 1000f; return s * s * cam.module.minFocus }
+    private fun seekFromFocus(d: Float): Int = (sqrt((d / max(cam.module.minFocus, 0.01f)).coerceIn(0f, 1f)) * 1000).toInt()
+
+    private fun onAf(st: Int) {
+        if (!afLocked) return
+        overlay.focusColor = when (st) {
+            CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED -> 0xFF5CE07A.toInt()
+            CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED -> 0xFFFF5050.toInt()
+            else -> Color.WHITE
+        }
+    }
+
+    // ------------------------------------------------------------------ exposure controls
+
+    private fun shutterStops(): List<Double> {
+        val m = cam.module
+        val l = ArrayList<Double>()
+        var e = ceil(log2(m.tMin) * 3) / 3
+        while (2.0.pow(e) <= m.tMax * 1.01) { l += 2.0.pow(e); e += 1.0 / 3 }
+        return l
+    }
+
+    private fun isoStops(): List<Double> {
+        val m = cam.module
+        val l = ArrayList<Double>()
+        var s = ceil(log2(m.isoMin / 100) * 3) / 3
+        while (100 * 2.0.pow(s) <= m.isoMax * 1.01) { l += 100 * 2.0.pow(s); s += 1.0 / 3 }
+        return l
+    }
+
+    private fun refreshDials() {
+        sDial.setValues(shutterStops().toDoubleArray(), manualT ?: shot.t)
+        isoDial.setValues(isoStops().toDoubleArray(), manualIso ?: shot.iso)
+        manualT?.let { sDial.setManual(it) }
+        manualIso?.let { isoDial.setManual(it) }
+    }
+
+    private fun askTimer() {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(if (timer > 0) timer.toString() else ""); hint = "секунды"
+            setSelection(text.length)
+        }
+        android.app.AlertDialog.Builder(this).setTitle("Таймер, секунд").setView(input)
+            .setPositiveButton("OK") { _, _ ->
+                timer = input.text.toString().toIntOrNull()?.coerceIn(0, 3600) ?: 0
+                refreshChips()
+            }.setNegativeButton("Отмена", null).show()
+        input.requestFocus()
+    }
+
+    // ------------------------------------------------------------------ metering
+
+    private val lin = DoubleArray(256) { val c = it / 255.0; if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4) }
+    private var meterBmp: Bitmap? = null
+    private var px = IntArray(0)
+
+    private val meterLoop = object : Runnable {
+        override fun run() {
+            ui.postDelayed(this, 120)
+            if (!opened || !texture.isAvailable) return
+            val ts = texture.surfaceTexture?.timestamp ?: return
+            if (ts == lastFrameTs) return
+            val frameShot = cam.shotForFrame(ts) ?: return
+            lastFrameTs = ts
+            val w = 72; val h = 96
+            val bmp = meterBmp ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { meterBmp = it }
+            texture.getBitmap(bmp)
+            if (px.size != w * h) px = IntArray(w * h)
+            bmp.getPixels(px, 0, w, 0, 0, w, h)
+            meter(px, w, h, frameShot)
+        }
+    }
+
+    private var lastFrameTs = 0L
+
+    private fun meter(p: IntArray, w: Int, h: Int, prev: Shot) {
+        val r = hist.r; val g = hist.g; val b = hist.b; val l = hist.l
+        r.fill(0); g.fill(0); b.fill(0); l.fill(0)
+        var sw = 0.0; var sy = 0.0
+        var hi = 0; var lo = 0
+        val sx = spotX * w; val syy = spotY * h
+        for (y in 0 until h) for (x in 0 until w) {
+            val c = p[y * w + x]
+            val cr = (c shr 16) and 255; val cg = (c shr 8) and 255; val cb = c and 255
+            val luma = (cr * 54 + cg * 183 + cb * 19) shr 8
+            r[cr shr 2]++; g[cg shr 2]++; b[cb shr 2]++; l[luma shr 2]++
+            if (luma >= 250) hi++
+            if (luma <= 3) lo++
+            val wt = if (tapMeter) {
+                val dx = (x - sx) / w; val dy = (y - syy) / h
+                exp(-(dx * dx + dy * dy) / 0.004)
+            } else when (metering) {
+                Metering.MATRIX, Metering.HIGHLIGHT -> {
+                    val dx = (x - w / 2.0) / w; val dy = (y - h / 2.0) / h
+                    1.0 + 1.5 * exp(-(dx * dx + dy * dy) * 6)
+                }
+                Metering.CENTER -> {
+                    val dx = (x - w / 2.0) / w; val dy = (y - h / 2.0) / h
+                    exp(-(dx * dx + dy * dy) * 18)
+                }
+                Metering.SPOT -> {
+                    val dx = (x - sx) / w; val dy = (y - syy) / h
+                    if (dx * dx + dy * dy < 0.0035) 1.0 else 0.0
+                }
+            }
+            if (wt > 0) {
+                val yl = 0.2126 * lin[cr] + 0.7152 * lin[cg] + 0.0722 * lin[cb]
+                sw += wt; sy += wt * yl
+            }
+        }
+        hist.clipHigh = hi > w * h / 100; hist.clipLow = lo > w * h / 50
+        if (hist.visibility == View.VISIBLE) hist.invalidate()
+        if (aeLock || sw <= 0) { updateReadout(); return }
+        val meas = max(sy / sw, 0.0005)
+        // Matrix: protect highlights a bit when many pixels clip
+        val clipBias = if (!tapMeter && metering == Metering.MATRIX && hi > w * h / 20) -0.5 else 0.0
+        val target = 0.18 * 2.0.pow(ev + clipBias)
+        var stops = log2(target / meas)
+        if (meas > 0.85) stops = min(stops, -1.0) // saturated: walk down fast
+        if (metering == Metering.HIGHLIGHT && !tapMeter) {
+            // keep the brightest 0.5% of the frame just under white
+            val total = w * h; var acc = 0; var bin = 63
+            while (bin > 0 && acc + l[bin] < total / 200) { acc += l[bin]; bin-- }
+            val pLuma = (bin * 4 + 2).coerceIn(1, 255)
+            val stopsHi = if (hi > total / 250) -0.6 else log2(lin[232] / lin[pLuma])
+            stops = min(stops, stopsHi + ev)
+        }
+        stops = stops.coerceIn(-3.0, 3.0)
+        val needLog = ln(prev.t * prev.iso) + stops * ln(2.0)
+        val diff = needLog - logE
+        // dead band of ~1/5 stop, then a damped step: the frame's real exposure is known, so no overshoot
+        if (abs(diff) > 0.14) {
+            logE += diff * 0.6
+            recompute()
+        } else updateReadout()
+    }
+
+    /** From the scene estimate decide the capture settings and drive the preview with them. */
+    private fun recompute() {
+        val m = cam.module
+        val e = exp(logE)
+        val mt = manualT; val mi = manualIso
+        val pts = Program.clampTo(prof.points, m.tMin, m.tMax, m.isoMin, m.isoMax)
+        val res: Pair<PPoint, Double> = when {
+            mt != null && mi != null -> PPoint(mt, mi) to log2(e / (mt * mi))
+            mt != null -> {
+                val lo = max(pts.first().iso, m.isoMin); val hi = min(pts.last().iso, m.isoMax)
+                val iso = (e / mt).coerceIn(lo, hi)
+                PPoint(mt, iso) to log2(e / (mt * iso))
+            }
+            mi != null -> {
+                val lo = pts.first().t; val hi = pts.last().t
+                val t = (e / mi).coerceIn(lo, hi)
+                PPoint(t, mi) to log2(e / (t * mi))
+            }
+            else -> Program.solve(pts, e)
+        }
+        shot = Shot(res.first.t, res.first.iso)
+        offStops = res.second
+        cam.setPreviewExposure(shot)
+        if (manualT == null) sDial.follow(shot.t)
+        if (manualIso == null) isoDial.follow(shot.iso)
+        if (shooting) cam.updateHoldShot(shot)
+        updateReadout()
+    }
+
+    private fun updateReadout() {
+        if (!::readout.isInitialized) return
+        val sb = StringBuilder()
+        sb.append(Fmt3.shutter(shot.t)).append("   ISO ").append(Fmt3.iso(shot.iso))
+        if (ev != 0.0) sb.append("   EV").append(Fmt3.ev(ev))
+        if (abs(offStops) >= 0.3) sb.append("   ").append(if (offStops > 0) "темно " else "ярко ").append(Fmt3.ev(-offStops))
+        if (aeLock) sb.append("   AE-L")
+        val busy = cam.busy
+        if (busy > 0) sb.append("   ●$busy")
+        readout.text = sb
+        readout.setTextColor(if (abs(offStops) >= 0.3) 0xFFFF7070.toInt() else Color.WHITE)
+    }
+
+    // ------------------------------------------------------------------ shooting
+
+    private var pressAt = 0L
+    private val holdStart = Runnable {
+        if (timer == 0) {
+            shooting = true
+            cam.startHold(shot, fmt, deviceRot)
+            shutterBtn.scaleX = 0.85f; shutterBtn.scaleY = 0.85f
+        }
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun setupShutter() {
+        shutterBtn.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pressAt = System.currentTimeMillis()
+                    v.alpha = 0.7f
+                    ui.postDelayed(holdStart, 450)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.alpha = 1f; v.scaleX = 1f; v.scaleY = 1f
+                    ui.removeCallbacks(holdStart)
+                    if (shooting) { cam.stopHold(); shooting = false }
+                    else if (e.actionMasked == MotionEvent.ACTION_UP) shoot()
+                }
+            }
+            true
+        }
+    }
+
+    private fun shoot() {
+        if (!opened) return
+        if (timer > 0) {
+            var left = timer
+            val tick = object : Runnable {
+                override fun run() {
+                    if (left == 0) { countdown.text = ""; fire(); return }
+                    countdown.text = "$left"; left--
+                    ui.postDelayed(this, 1000)
+                }
+            }
+            ui.post(tick)
+        } else fire()
+    }
+
+    private fun fire() = cam.capture(shot, fmt, prof.burst.coerceIn(1, 20), deviceRot)
+
+    override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
+        if (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_CAMERA) {
+            if (e.repeatCount == 0) shoot()
+            return true
+        }
+        return super.onKeyDown(code, e)
+    }
+
+    private fun onSaved(uri: Uri, raw: Boolean, bytes: ByteArray?) {
+        if (bytes != null) {
+            val o = BitmapFactory.Options().apply { inSampleSize = 16 }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)?.let { bmp ->
+                val m = android.graphics.Matrix()
+                val rot = when (android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
+                    .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+                    6 -> 90; 3 -> 180; 8 -> 270; else -> 0
+                }
+                m.postRotate(rot.toFloat())
+                thumb.setImageBitmap(Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true))
+            }
+            lastUri = uri
+        } else {
+            if (fmt == Fmt.RAW) { thumb.setImageBitmap(texture.getBitmap(120, 160)); lastUri = uri }
+        }
+        updateReadout()
+    }
+
+    // ------------------------------------------------------------------ location
+
+    private val locMgr by lazy { getSystemService(LOCATION_SERVICE) as android.location.LocationManager }
+    private val locListener = android.location.LocationListener { l -> cam.location = better(cam.location, l) }
+    private var locOn = false
+
+    private fun better(old: android.location.Location?, n: android.location.Location): android.location.Location {
+        if (old == null) return n
+        val newer = n.time - old.time > 30_000
+        return if (newer || n.accuracy <= old.accuracy * 1.5f) n else old
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun startLocation() {
+        if (locOn) return
+        if (!settings.geo) { cam.location = null; return }
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        for (p in listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER)) {
+            runCatching {
+                if (locMgr.isProviderEnabled(p)) {
+                    locMgr.getLastKnownLocation(p)?.let { l -> if (System.currentTimeMillis() - l.time < 10 * 60_000) cam.location = better(cam.location, l) }
+                    locMgr.requestLocationUpdates(p, 3000L, 5f, locListener, Looper.getMainLooper())
+                }
+            }
+        }
+        locOn = true
+    }
+
+    private fun stopLocation() { if (locOn) { runCatching { locMgr.removeUpdates(locListener) }; locOn = false } }
+
+    private fun openLast() { startActivity(Intent(this, GalleryActivity::class.java)) }
+
+    private fun loadLastThumb() {
+        Thread {
+            val bmp = runCatching { ShotRepo.load(this).firstOrNull()?.let { ShotRepo.thumb(this, it, 200) } }.getOrNull()
+            if (bmp != null) ui.post { thumb.setImageBitmap(bmp) }
+        }.start()
+    }
+}

@@ -1,0 +1,468 @@
+package de.kadr
+
+import android.content.Context
+import android.graphics.*
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.abs
+import kotlin.math.log2
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+
+fun Context.dp(v: Float) = v * resources.displayMetrics.density
+
+/** Grid, level and focus marker over the preview. */
+class OverlayView(ctx: Context) : View(ctx) {
+    var grid = true; set(v) { field = v; invalidate() }
+    var level = true; set(v) { field = v; invalidate() }
+    var roll = 0f; set(v) { field = v; if (level) invalidate() }
+    var pitch = 0f
+    private var focusX = -1f; private var focusY = -1f
+    var focusColor = Color.WHITE; set(v) { field = v; invalidate() }
+    private var focusAt = 0L
+    var spotMode = false
+    private var flashUntil = 0L
+
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66FFFFFF; strokeWidth = ctx.dp(1f)
+    }
+    private val levelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = ctx.dp(2f); strokeCap = Paint.Cap.ROUND }
+    private val focusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ctx.dp(2f) }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textSize = ctx.dp(13f); setShadowLayer(4f, 0f, 0f, Color.BLACK)
+        textAlign = Paint.Align.CENTER
+    }
+
+    fun showFocus(x: Float, y: Float) { focusX = x; focusY = y; focusAt = System.currentTimeMillis(); focusColor = Color.WHITE; invalidate() }
+    fun hideFocus() { focusX = -1f; invalidate() }
+    fun flash() { flashUntil = System.currentTimeMillis() + 120; invalidate(); postInvalidateDelayed(130) }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        if (grid) {
+            for (i in 1..2) {
+                c.drawLine(w * i / 3, 0f, w * i / 3, h, gridPaint)
+                c.drawLine(0f, h * i / 3, w, h * i / 3, gridPaint)
+            }
+        }
+        if (level) {
+            // deviation from the nearest multiple of 90°
+            var dev = roll
+            while (dev > 45) dev -= 90f
+            while (dev < -45) dev += 90f
+            val ok = abs(dev) < 1f
+            levelPaint.color = if (ok) 0xFF5CE07A.toInt() else 0xEEFFFFFF.toInt()
+            val cx = w / 2; val cy = h / 2
+            val len = w * 0.22f
+            c.save()
+            c.rotate(-dev, cx, cy)
+            c.drawLine(cx - len, cy, cx - len * 0.25f, cy, levelPaint)
+            c.drawLine(cx + len * 0.25f, cy, cx + len, cy, levelPaint)
+            c.restore()
+            // fixed reference ticks
+            levelPaint.color = 0x88FFFFFF.toInt()
+            c.drawLine(cx - len * 1.15f, cy, cx - len * 1.05f, cy, levelPaint)
+            c.drawLine(cx + len * 1.05f, cy, cx + len * 1.15f, cy, levelPaint)
+            // flat-lay indicator: pitch close to ±90 means the phone lies flat
+            if (abs(abs(pitch) - 90f) < 20f) {
+                val off = (abs(pitch) - 90f)
+                levelPaint.color = if (abs(off) < 1f) 0xFF5CE07A.toInt() else 0xEEFFFFFF.toInt()
+                focusPaint.color = levelPaint.color
+                c.drawCircle(cx, cy, context.dp(10f), focusPaint)
+            }
+            if (!ok) c.drawText("%.1f°".format(dev), cx, cy - context.dp(10f), textPaint)
+        }
+        if (focusX >= 0) {
+            val age = System.currentTimeMillis() - focusAt
+            val s = context.dp(if (spotMode) 26f else 36f) * (if (age < 200) 1.3f - age / 666f else 1f)
+            focusPaint.color = focusColor
+            c.drawRect(focusX - s, focusY - s, focusX + s, focusY + s, focusPaint)
+            if (spotMode) c.drawCircle(focusX, focusY, context.dp(4f), focusPaint)
+            if (age < 200) postInvalidateDelayed(16)
+        }
+        if (System.currentTimeMillis() < flashUntil) c.drawColor(0x99000000.toInt())
+    }
+}
+
+/** RGB + luminance histogram. */
+class HistogramView(ctx: Context) : View(ctx) {
+    val r = IntArray(64); val g = IntArray(64); val b = IntArray(64); val l = IntArray(64)
+    private val path = Path()
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); style = Paint.Style.FILL }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ctx.dp(1.2f) }
+    private val bg = Paint().apply { color = 0x88000000.toInt() }
+    private val clip = Paint().apply { color = 0xFFFF4040.toInt() }
+    var clipHigh = false; var clipLow = false
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        c.drawRoundRect(0f, 0f, w, h, context.dp(6f), context.dp(6f), bg)
+        var mx = 1
+        for (i in 1 until 63) mx = maxOf(mx, l[i], r[i], g[i], b[i])
+        fun draw(a: IntArray, p: Paint, filled: Boolean) {
+            path.reset(); path.moveTo(0f, h)
+            for (i in 0 until 64) {
+                val y = h - (minOf(a[i], mx).toFloat() / mx) * (h - 4)
+                path.lineTo(w * i / 63f, y)
+            }
+            path.lineTo(w, h)
+            if (filled) { path.close(); c.drawPath(path, p) } else c.drawPath(path, p)
+        }
+        draw(l, fill, true)
+        line.color = 0xCCFF5050.toInt(); draw(r, line, false)
+        line.color = 0xCC50FF50.toInt(); draw(g, line, false)
+        line.color = 0xCC6090FF.toInt(); draw(b, line, false)
+        val cw = context.dp(4f)
+        if (clipHigh) c.drawRect(w - cw, 0f, w, h, clip)
+        if (clipLow) c.drawRect(0f, 0f, cw, h, clip)
+    }
+}
+
+/**
+ * Editor of the exposure program line. X = shutter (log), Y = ISO (log).
+ * Drag points, tap free space to add, long-press a point to delete.
+ */
+class ProgramCurveView(ctx: Context) : View(ctx) {
+    var points: MutableList<PPoint> = mutableListOf(); set(v) { field = v; invalidate() }
+    var limits = doubleArrayOf(1 / 8000.0, 30.0, 100.0, 6400.0) // tMin tMax isoMin isoMax of current module
+    var onChange: (() -> Unit)? = null
+    var marker: PPoint? = null; set(v) { field = v; invalidate() }
+
+    private val xMin = -13.0; private val xMax = 5.0       // log2 seconds
+    private val yMin = -0.4; private val yMax = 6.4        // log2(iso/100)
+    private val padL = ctx.dp(44f); private val padB = ctx.dp(28f); private val padT = ctx.dp(10f); private val padR = ctx.dp(12f)
+
+    private val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x44FFFFFF; strokeWidth = ctx.dp(1f) }
+    private val evLine = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFC94A; strokeWidth = ctx.dp(1f) }
+    private val evText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFC94A; textSize = ctx.dp(9f) }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAAFFFFFF.toInt(); textSize = ctx.dp(10f) }
+    private val lineP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC94A.toInt(); strokeWidth = ctx.dp(3f); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFC94A.toInt() }
+    private val dotSel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val shade = Paint().apply { color = 0x55000000 }
+    private val markP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF5CE07A.toInt() }
+    private val tip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = ctx.dp(12f); setShadowLayer(4f, 0f, 0f, Color.BLACK) }
+
+    private fun px(t: Double) = (padL + (log2(t) - xMin) / (xMax - xMin) * (width - padL - padR)).toFloat()
+    private fun py(iso: Double) = (height - padB - (log2(iso / 100) - yMin) / (yMax - yMin) * (height - padB - padT)).toFloat()
+    private fun tAt(x: Float) = 2.0.pow(xMin + (x - padL) / (width - padL - padR) * (xMax - xMin))
+    private fun isoAt(y: Float) = 100 * 2.0.pow(yMin + (height - padB - y) / (height - padB - padT) * (yMax - yMin))
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        c.drawColor(0xFF161616.toInt())
+        // constant-exposure diagonals every 2 EV
+        c.save(); c.clipRect(padL, padT, w - padR, h - padB)
+        var ev = -12
+        while (ev <= 22) {
+            // EV100 = log2(t*iso/100): points (t, iso) with t*iso = 100*2^ev
+            val t1 = 2.0.pow(xMin); val i1 = 100 * 2.0.pow(ev.toDouble()) / t1
+            val t2 = 2.0.pow(xMax); val i2 = 100 * 2.0.pow(ev.toDouble()) / t2
+            c.drawLine(px(t1), py(i1), px(t2), py(i2), evLine)
+            ev += 2
+        }
+        c.restore()
+        // area the module cannot do
+        c.drawRect(padL, padT, px(limits[0]), h - padB, shade)
+        c.drawRect(px(limits[1]), padT, w - padR, h - padB, shade)
+        c.drawRect(padL, padT, w - padR, py(limits[3]), shade)
+        c.drawRect(padL, py(limits[2]), w - padR, h - padB, shade)
+        // axes
+        c.drawLine(padL, h - padB, w - padR, h - padB, axis)
+        c.drawLine(padL, padT, padL, h - padB, axis)
+        label.textAlign = Paint.Align.CENTER
+        for (e in listOf(-13, -11, -8, -6, -4, -2, 0, 2, 4)) {
+            val t = 2.0.pow(e); val x = px(t)
+            c.drawLine(x, h - padB, x, h - padB + context.dp(4f), axis)
+            c.drawText(Fmt3.shutter(t), x, h - padB + context.dp(16f), label)
+        }
+        label.textAlign = Paint.Align.RIGHT
+        for (s in 0..6) {
+            val iso = 100 * 2.0.pow(s); val y = py(iso)
+            c.drawLine(padL - context.dp(4f), y, padL, y, axis)
+            c.drawText(Fmt3.iso(iso), padL - context.dp(6f), y + context.dp(4f), label)
+        }
+        if (points.isEmpty()) return
+        val path = Path()
+        points.forEachIndexed { i, p -> if (i == 0) path.moveTo(px(p.t), py(p.iso)) else path.lineTo(px(p.t), py(p.iso)) }
+        c.drawPath(path, lineP)
+        points.forEachIndexed { i, p ->
+            c.drawCircle(px(p.t), py(p.iso), context.dp(if (i == drag) 10f else 7f), if (i == drag) dotSel else dot)
+        }
+        marker?.let { c.drawCircle(px(it.t), py(it.iso), context.dp(6f), markP) }
+        if (drag >= 0) {
+            val p = points[drag]
+            val txt = "${Fmt3.shutter(p.t)}  ISO ${Fmt3.iso(p.iso)}"
+            tip.textAlign = Paint.Align.CENTER
+            c.drawText(txt, (px(p.t)).coerceIn(padL + 60, w - 60), (py(p.iso) - context.dp(18f)).coerceAtLeast(padT + context.dp(14f)), tip)
+        }
+    }
+
+    private var drag = -1
+    private var downX = 0f; private var downY = 0f; private var downAt = 0L; private var moved = false
+    private val longPress = Runnable {
+        if (drag >= 0 && !moved && points.size > 2) {
+            points.removeAt(drag); drag = -1; onChange?.invoke(); invalidate()
+            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
+
+    private fun nearest(x: Float, y: Float): Int {
+        var best = -1; var bd = context.dp(28f)
+        points.forEachIndexed { i, p ->
+            val d = kotlin.math.hypot(px(p.t) - x, py(p.iso) - y)
+            if (d < bd) { bd = d; best = i }
+        }
+        return best
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent.requestDisallowInterceptTouchEvent(true)
+                downX = e.x; downY = e.y; downAt = System.currentTimeMillis(); moved = false
+                drag = nearest(e.x, e.y)
+                if (drag >= 0) postDelayed(longPress, 550)
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (abs(e.x - downX) + abs(e.y - downY) > context.dp(6f)) { moved = true; removeCallbacks(longPress) }
+                if (drag >= 0 && moved) {
+                    val lo = points.getOrNull(drag - 1); val hi = points.getOrNull(drag + 1)
+                    var t = Fmt3.snapShutter(tAt(e.x))
+                    var iso = Fmt3.snapIso(isoAt(e.y))
+                    t = t.coerceIn(lo?.t ?: 1 / 16000.0, hi?.t ?: 30.0)
+                    iso = iso.coerceIn(lo?.iso ?: 50.0, hi?.iso ?: 12800.0)
+                    points[drag] = PPoint(t, iso)
+                    onChange?.invoke(); invalidate()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                if (drag < 0 && !moved && e.actionMasked == MotionEvent.ACTION_UP && System.currentTimeMillis() - downAt < 400) {
+                    addPoint(Fmt3.snapShutter(tAt(e.x)), Fmt3.snapIso(isoAt(e.y)))
+                }
+                drag = -1
+                parent.requestDisallowInterceptTouchEvent(false)
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    private fun addPoint(t: Double, iso: Double) {
+        val e = t * iso
+        var idx = points.indexOfFirst { it.t * it.iso > e }
+        if (idx < 0) idx = points.size
+        val lo = points.getOrNull(idx - 1); val hi = points.getOrNull(idx)
+        val p = PPoint(t.coerceIn(lo?.t ?: 1 / 16000.0, hi?.t ?: 30.0), iso.coerceIn(lo?.iso ?: 50.0, hi?.iso ?: 12800.0))
+        points.add(idx, p)
+        onChange?.invoke()
+    }
+}
+
+/** Simple rounded text button. */
+class Chip(ctx: Context, text: String) : android.widget.TextView(ctx) {
+    init {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        gravity = android.view.Gravity.CENTER
+        val p = ctx.dp(10f).roundToInt()
+        setPadding(p + p / 2, p * 6 / 10, p + p / 2, p * 6 / 10)
+        isSelected = false
+        refresh()
+    }
+
+    var on = false; set(v) { field = v; refresh() }
+    var accent = 0xFFFFC94A.toInt()
+
+    fun refresh() {
+        val d = android.graphics.drawable.GradientDrawable()
+        d.cornerRadius = context.dp(18f)
+        if (on) { d.setColor(accent); setTextColor(Color.BLACK) }
+        else { d.setColor(0xFF2A2A2A.toInt()); setTextColor(Color.WHITE) }
+        background = d
+    }
+}
+
+/**
+ * Horizontal scroll dial ("ruler") for one exposure parameter.
+ * In auto mode it follows the camera's value smoothly; dragging it switches to manual
+ * at exactly the value it showed, so nothing jumps. The badge on the right toggles auto.
+ */
+class DialView(ctx: Context, private val title: String, private val hasAuto: Boolean) : View(ctx) {
+    var values: DoubleArray = doubleArrayOf(0.0); private set
+    var format: (Double) -> String = { it.toString() }
+    var isMajor: (Double) -> Boolean = { true }
+    var badgeText = "АВТО"
+    var onManual: ((Double) -> Unit)? = null
+    var onAuto: (() -> Unit)? = null
+    var auto = hasAuto; private set
+
+    private var pos = 0f          // fractional index shown at the centre
+    private var target = 0f
+    private var vel = 0f          // index per second while flinging
+    private var dragging = false
+    private var lastIdx = -1
+    private val step = ctx.dp(13f)
+    private val leftW = ctx.dp(92f)
+    private val badgeW = ctx.dp(62f)
+    private val vt by lazy { android.view.VelocityTracker.obtain() }
+
+    private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt(); strokeWidth = ctx.dp(1.2f) }
+    private val tickMajor = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = ctx.dp(1.8f) }
+    private val lbl = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCCFFFFFF.toInt(); textSize = ctx.dp(10.5f); textAlign = Paint.Align.CENTER }
+    private val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8A8A8A.toInt(); textSize = ctx.dp(10f); letterSpacing = 0.08f }
+    private val valueP = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(19f); typeface = Typeface.DEFAULT_BOLD }
+    private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = ctx.dp(2.5f); strokeCap = Paint.Cap.ROUND }
+    private val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val badgeTx = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(11.5f); textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
+    private val bg = Paint().apply { color = 0xFF141414.toInt() }
+    private val fadeL = Paint(); private val fadeR = Paint()
+
+    fun setValues(v: DoubleArray, keep: Double?) {
+        values = v
+        val i = keep?.let { indexOf(it) } ?: pos.coerceIn(0f, (v.size - 1).toFloat())
+        pos = i; target = i; invalidate()
+    }
+
+    /** fractional index of a value, interpolated on a log scale when possible */
+    private fun indexOf(x: Double): Float {
+        if (values.size < 2) return 0f
+        val logs = values.first() > 0
+        fun f(a: Double) = if (logs) ln(a) else a
+        val fx = f(x)
+        if (fx <= f(values.first())) return 0f
+        if (fx >= f(values.last())) return (values.size - 1).toFloat()
+        for (i in 0 until values.size - 1) {
+            val a = f(values[i]); val b = f(values[i + 1])
+            if (fx in a..b) return (i + (fx - a) / (b - a)).toFloat()
+        }
+        return 0f
+    }
+
+    val current: Double get() = values[pos.roundToInt().coerceIn(0, values.size - 1)]
+
+    /** Follow the automatic value (only while in auto mode and not touched). */
+    fun follow(x: Double) {
+        if (!auto || dragging) return
+        target = indexOf(x)
+        postInvalidateOnAnimation()
+    }
+
+    fun setManual(x: Double) { auto = false; pos = indexOf(x).roundToInt().toFloat(); target = pos; invalidate() }
+    fun setAuto() { if (hasAuto) { auto = true; invalidate() } }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        // animation
+        var again = false
+        if (!dragging) {
+            if (abs(vel) > 0.01f) {
+                pos += vel / 60f; vel *= 0.90f
+                if (pos < 0f || pos > values.size - 1) { pos = pos.coerceIn(0f, values.size - 1f); vel = 0f }
+                if (abs(vel) < 3f) { vel = 0f; target = pos.roundToInt().toFloat() }
+                emitIfChanged()
+                again = true
+            } else if (abs(target - pos) > 0.002f) {
+                pos += (target - pos) * 0.22f; again = true
+                if (!auto) emitIfChanged()
+            } else pos = target
+        }
+        c.drawRect(0f, 0f, w, h, bg)
+        val rl = leftW; val rr = w - badgeW
+        val cx = (rl + rr) / 2
+        c.save(); c.clipRect(rl, 0f, rr, h)
+        val first = max(0, (pos - (cx - rl) / step).toInt() - 1)
+        val last = min(values.size - 1, (pos + (rr - cx) / step).toInt() + 1)
+        for (i in first..last) {
+            val x = cx + (i - pos) * step
+            val major = isMajor(values[i])
+            val th = if (major) h * 0.34f else h * 0.2f
+            c.drawLine(x, h - th - context.dp(4f), x, h - context.dp(4f), if (major) tickMajor else tick)
+            if (major) c.drawText(format(values[i]), x, h * 0.4f, lbl)
+        }
+        c.restore()
+        // soft edges of the ruler
+        val fw = context.dp(28f)
+        fadeL.shader = LinearGradient(rl, 0f, rl + fw, 0f, 0xFF141414.toInt(), 0x00141414, Shader.TileMode.CLAMP)
+        fadeR.shader = LinearGradient(rr - fw, 0f, rr, 0f, 0x00141414, 0xFF141414.toInt(), Shader.TileMode.CLAMP)
+        c.drawRect(rl, 0f, rl + fw, h, fadeL); c.drawRect(rr - fw, 0f, rr, h, fadeR)
+        val accent = if (auto) Color.WHITE else 0xFFFFC94A.toInt()
+        marker.color = accent
+        c.drawLine(cx, context.dp(5f), cx, h - context.dp(3f), marker)
+        // title + value
+        c.drawText(title, context.dp(12f), h * 0.36f, titleP)
+        valueP.color = accent
+        c.drawText(format(values[pos.roundToInt().coerceIn(0, values.size - 1)]), context.dp(12f), h * 0.8f, valueP)
+        // badge
+        val bl = rr + context.dp(8f); val bt = h * 0.22f; val bb = h * 0.78f
+        val on = if (hasAuto) auto else abs(current) < 1e-6
+        badgeBg.color = if (on) 0xFFFFC94A.toInt() else 0xFF2E2E2E.toInt()
+        badgeTx.color = if (on) Color.BLACK else Color.WHITE
+        c.drawRoundRect(bl, bt, w - context.dp(8f), bb, h, h, badgeBg)
+        c.drawText(badgeText, (bl + w - context.dp(8f)) / 2, (bt + bb) / 2 + context.dp(4f), badgeTx)
+        if (again) postInvalidateOnAnimation()
+    }
+
+    private fun emitIfChanged() {
+        val i = pos.roundToInt().coerceIn(0, values.size - 1)
+        if (i != lastIdx) {
+            lastIdx = i
+            if (!auto) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                onManual?.invoke(values[i])
+            }
+        }
+    }
+
+    private var downX = 0f; private var lastX = 0f; private var onBadge = false; private var moved = false
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent.requestDisallowInterceptTouchEvent(true)
+                vt.clear(); vt.addMovement(e)
+                downX = e.x; lastX = e.x; moved = false; vel = 0f
+                onBadge = e.x > width - badgeW
+                lastIdx = pos.roundToInt()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                vt.addMovement(e)
+                if (onBadge) return true
+                if (!moved && abs(e.x - downX) > context.dp(4f)) {
+                    moved = true; dragging = true
+                    if (auto) { auto = false; pos = pos.roundToInt().toFloat(); onManual?.invoke(current) }
+                }
+                if (moved) {
+                    pos = (pos - (e.x - lastX) / step).coerceIn(0f, values.size - 1f)
+                    target = pos
+                    emitIfChanged(); invalidate()
+                }
+                lastX = e.x
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                vt.addMovement(e)
+                parent.requestDisallowInterceptTouchEvent(false)
+                if (onBadge && !moved && e.actionMasked == MotionEvent.ACTION_UP && e.x > width - badgeW) {
+                    if (hasAuto) {
+                        if (auto) { auto = false; pos = pos.roundToInt().toFloat(); target = pos; onManual?.invoke(current) }
+                        else { auto = true; onAuto?.invoke() }
+                    } else onAuto?.invoke()
+                    performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                } else if (moved) {
+                    vt.computeCurrentVelocity(1000)
+                    vel = -vt.xVelocity / step
+                    if (abs(vel) < 3f) { vel = 0f; target = pos.roundToInt().toFloat() }
+                }
+                dragging = false
+                invalidate()
+            }
+        }
+        return true
+    }
+}
