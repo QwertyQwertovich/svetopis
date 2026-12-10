@@ -121,34 +121,84 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
             cnt.fill(1); used = 1
             return
         }
-        val (dx, dy) = align(ref, pyr)
+        val (gdx, gdy) = align(ref, pyr)
         val q0 = ref[0]; val q1 = pyr[0]
+        // local refinement: a grid of tiles, each with its own sub-cell shift (rotation, perspective, wobble)
+        val fx = FloatArray(TX * TY); val fy = FloatArray(TX * TY)
+        val tw = 96; val r = 3
+        for (ty in 0 until TY) for (tx in 0 until TX) {
+            val cx = ((tx + 0.5f) * qw / TX).toInt(); val cy = ((ty + 0.5f) * qh / TY).toInt()
+            val x0 = (cx - tw / 2).coerceIn(r + abs(gdx) + 1, qw - tw - r - abs(gdx) - 1)
+            val y0 = (cy - tw / 2).coerceIn(r + abs(gdy) + 1, qh - tw - r - abs(gdy) - 1)
+            val sads = Array(2 * r + 1) { LongArray(2 * r + 1) }
+            var best = Long.MAX_VALUE; var bx = 0; var by = 0
+            for (oy in -r..r) for (ox in -r..r) {
+                var sum = 0L
+                var y = 0
+                while (y < tw) {
+                    val ra = (y0 + y) * qw + x0; val rb = (y0 + y + gdy + oy) * qw + x0 + gdx + ox
+                    var x = 0
+                    while (x < tw) { sum += abs(q0[ra + x] - q1[rb + x]); x += 2 }
+                    y += 2
+                }
+                sads[oy + r][ox + r] = sum
+                if (sum < best) { best = sum; bx = ox; by = oy }
+            }
+            fun para(m: Long, p: Long, n: Long): Float { val d = (m - 2 * p + n).toFloat(); return if (d <= 0f) 0f else (0.5f * (m - n) / d).coerceIn(-0.5f, 0.5f) }
+            val sx = if (bx > -r && bx < r) para(sads[by + r][bx + r - 1], sads[by + r][bx + r], sads[by + r][bx + r + 1]) else 0f
+            val sy = if (by > -r && by < r) para(sads[by + r - 1][bx + r], sads[by + r][bx + r], sads[by + r + 1][bx + r]) else 0f
+            fx[ty * TX + tx] = gdx + bx + sx; fy[ty * TX + tx] = gdy + by + sy
+        }
+        median3(fx); median3(fy)
         val bSum = black.sum()
         var taken = 0L
+        val ch = FloatArray(4)
         for (qy in 0 until qh) {
-            val sy = qy + dy
-            if (sy < 0 || sy >= qh) continue
+            val gy = (qy.toFloat() * TY / qh - 0.5f).coerceIn(0f, TY - 1f)
+            val gy0 = min(gy.toInt(), TY - 2); val wy = gy - gy0
             for (qx in 0 until qw) {
-                val sx = qx + dx
-                if (sx < 0 || sx >= qw) continue
-                val a = q0[qy * qw + qx] - bSum; val b = q1[sy * qw + sx] - bSum
-                // noise of a 2x2 sum, both frames: var = 2 * 4 * (S*x + O) * range^2, x = mean level of the cell
+                val gx = (qx.toFloat() * TX / qw - 0.5f).coerceIn(0f, TX - 1f)
+                val gx0 = min(gx.toInt(), TX - 2); val wx = gx - gx0
+                val i00 = gy0 * TX + gx0
+                val dxf = (fx[i00] * (1 - wx) + fx[i00 + 1] * wx) * (1 - wy) + (fx[i00 + TX] * (1 - wx) + fx[i00 + TX + 1] * wx) * wy
+                val dyf = (fy[i00] * (1 - wx) + fy[i00 + 1] * wx) * (1 - wy) + (fy[i00 + TX] * (1 - wx) + fy[i00 + TX + 1] * wx) * wy
+                val sx = qx + dxf; val sy = qy + dyf
+                if (sx < 0f || sy < 0f || sx > qw - 1.001f || sy > qh - 1.001f) continue
+                val X = sx.toInt(); val Y = sy.toInt(); val ax = sx - X; val ay = sy - Y
+                // each Bayer channel sampled bilinearly on its own quarter-resolution plane
+                var lum = 0f
+                for (c in 0..3) {
+                    val oy = c shr 1; val ox = c and 1
+                    val p00 = (2 * Y + oy) * w + 2 * X + ox
+                    val v = ((frame[p00].toInt() and 0xFFFF) * (1 - ax) + (frame[p00 + 2].toInt() and 0xFFFF) * ax) * (1 - ay) +
+                        ((frame[p00 + 2 * w].toInt() and 0xFFFF) * (1 - ax) + (frame[p00 + 2 * w + 2].toInt() and 0xFFFF) * ax) * ay
+                    ch[c] = v - black[c]; lum += ch[c]
+                }
+                val a = q0[qy * qw + qx] - bSum
                 val xn = (max(a, 0f) / 4f / range).toDouble()
                 val v = 8.0 * (noiseS * xn + noiseO) * range * range
-                val d = (a - b).toDouble()
+                val d = (a - lum).toDouble()
                 if (d * d > 12.0 * v + 64.0) continue
-                val c = cnt[qy * qw + qx]
-                if (c >= 120) continue
-                cnt[qy * qw + qx] = (c + 1).toByte()
+                val cc = cnt[qy * qw + qx]
+                if (cc >= 120) continue
+                cnt[qy * qw + qx] = (cc + 1).toByte()
                 taken++
-                val o = 2 * qy * w + 2 * qx; val s = 2 * sy * w + 2 * sx
-                acc[o] += (frame[s].toInt() and 0xFFFF) - black[0]
-                acc[o + 1] += (frame[s + 1].toInt() and 0xFFFF) - black[1]
-                acc[o + w] += (frame[s + w].toInt() and 0xFFFF) - black[2]
-                acc[o + w + 1] += (frame[s + w + 1].toInt() and 0xFFFF) - black[3]
+                val o = 2 * qy * w + 2 * qx
+                acc[o] += ch[0]; acc[o + 1] += ch[1]; acc[o + w] += ch[2]; acc[o + w + 1] += ch[3]
             }
         }
         if (taken > qw.toLong() * qh / 4) used++
+    }
+
+    private fun median3(f: FloatArray) {
+        val src = f.copyOf()
+        val tmp = FloatArray(9)
+        for (y in 0 until TY) for (x in 0 until TX) {
+            var n = 0
+            for (yy in max(0, y - 1)..min(TY - 1, y + 1)) for (xx in max(0, x - 1)..min(TX - 1, x + 1)) tmp[n++] = src[yy * TX + xx]
+            java.util.Arrays.sort(tmp, 0, n)
+            f[y * TX + x] = tmp[n / 2]
+        }
     }
 
     /** average, scaled to 0..65535 over the sensor's own black..white */
@@ -165,5 +215,5 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         return out
     }
 
-    companion object { private const val LEVELS = 5 }
+    companion object { private const val LEVELS = 5; private const val TX = 8; private const val TY = 6 }
 }

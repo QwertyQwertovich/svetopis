@@ -193,6 +193,7 @@ class MainActivity : Activity() {
 
     private fun openCamera() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        if (intent.getBooleanExtra("stackdebug", false)) cam.stackDebug = true
         intent.getStringExtra("probe")?.let { id ->
             if (probing) return
             probing = true; intent.removeExtra("probe")
@@ -1014,12 +1015,12 @@ class MainActivity : Activity() {
         val m = cam.module
         val t = shot.t; val iso = shot.iso
         val eq = (m.eqFocal * cam.userZoom).coerceAtLeast(10f)
-        val safe = (2.0 / eq).coerceIn(1 / 60.0, 1 / 15.0)
+        val safe = (1.5 / eq).coerceIn(1 / 60.0, 1 / 20.0)
         if (t <= safe * 1.25) return null
-        var n = ceil(t / safe).toInt().coerceIn(2, 16)
+        val n = ceil(t / safe).toInt().coerceIn(2, STACK_MAX)
         var tf = t / n
         var isoF = iso
-        if (t / safe > 16) { tf = safe; isoF = iso * t / (16 * safe) }
+        if (t / safe > STACK_MAX) { tf = safe; isoF = iso * t / (STACK_MAX * safe) }
         isoF = isoF.coerceIn(m.isoMin, m.isoRange.upper.toDouble())
         val extra = log2(t * iso / (tf * isoF)).coerceAtLeast(0.0)
         return Triple(Shot(tf, isoF), n, extra)

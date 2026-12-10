@@ -70,6 +70,9 @@ class Module(
 
 data class Shot(val t: Double, val iso: Double)
 
+/** most frames in one handheld stack (the RAW reader holds them all) */
+const val STACK_MAX = 12
+
 /** from this shutter on: start after the press settles, click only after the exposure */
 const val LONG_EXPOSURE = 0.25
 
@@ -220,7 +223,7 @@ class CameraController(private val ctx: Context) {
             }
             if (m.hasRaw && !videoMode) {
                 val raw = map.getOutputSizes(ImageFormat.RAW_SENSOR).maxByOrNull { it.width.toLong() * it.height }
-                if (raw != null) rawReader = ImageReader.newInstance(raw.width, raw.height, ImageFormat.RAW_SENSOR, 6).also {
+                if (raw != null) rawReader = ImageReader.newInstance(raw.width, raw.height, ImageFormat.RAW_SENSOR, STACK_MAX + 1).also {
                     it.setOnImageAvailableListener({ r -> onImage(r, true) }, handler)
                 }
             }
@@ -301,7 +304,8 @@ class CameraController(private val ctx: Context) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             val t = (shot.t * 1e9).toLong().coerceIn(module.tRange.lower, module.tMaxNs)
             b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, t)
-            if (t > module.tRange.upper) runCatching { b.set(NUBIA_EXPOSURE, t) }
+            // vendor tags stick: always say it, or the preview keeps the last long exposure (white screen)
+            if (module.longExpNs > module.tRange.upper) runCatching { b.set(NUBIA_EXPOSURE, t) }
             val sensorIso = shot.iso.toInt().coerceIn(module.isoRange.lower, module.isoRange.upper)
             b.set(CaptureRequest.SENSOR_SENSITIVITY, sensorIso)
             if (module.boostMax > 100 && module.allowBoost) {
@@ -546,6 +550,10 @@ class CameraController(private val ctx: Context) {
             pendingRaw.remove(ts)?.let { saveRaw(it, p) }
             if (holding) handler.post { continueHold() }
         }
+        override fun onCaptureBufferLost(s: CameraCaptureSession, r: CaptureRequest, target: Surface, frame: Long) {
+            val tag = r.tag as? Tag ?: return
+            if (tag.stackN > 0) stackExec.execute { stackFailed++; stackMaybeFinish() }
+        }
         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
             val tag = r.tag as? Tag ?: return
             if (tag.stackN > 0) { stackExec.execute { stackFailed++; stackMaybeFinish() }; return }
@@ -648,6 +656,7 @@ class CameraController(private val ctx: Context) {
     private var stackTag: Tag? = null
     private var stackThumb: android.graphics.Bitmap? = null
     private var stackGot = 0; private var stackFailed = 0
+    @Volatile private var stackGen = 0
     /** (frames merged, frames shot) */
     var onStacked: ((Int, Int) -> Unit)? = null
 
@@ -661,14 +670,29 @@ class CameraController(private val ctx: Context) {
             stackChars = module.chars
             val list = (0 until n).mapNotNull { buildStill(frame, base.copy(first = it == 0), deviceRot) }
             inFlight.incrementAndGet()
+            // never wait forever for a frame the camera dropped
+            val gen = ++stackGen
+            handler.postDelayed({ stackExec.execute { if (stackGen == gen && stackTag != null) { stackFailed = stackTag!!.stackN; stackMaybeFinish() } } },
+                (n * frame.t * 1000 + 8000).toLong())
             try { s.captureBurst(list, stillCallback, handler) }
             catch (e: Exception) { inFlight.decrementAndGet(); main.post { onError?.invoke(ctx.getString(R.string.capture_err, e.message ?: "")) } }
         }
     }
 
+    /** debug (am start ... --ez stackdebug true): also keep every source frame in Android/data/de.kadr/files/stack */
+    @Volatile var stackDebug = false
+
     private fun stackFrame(img: Image, p: Pending) {
         val res = p.result!!
         stackExec.execute {
+            // a frame of a stack that was already closed (watchdog): drop it
+            if (stackTag?.base != p.tag.base) { img.close(); return@execute }
+            if (stackDebug) runCatching {
+                val dir = java.io.File(ctx.getExternalFilesDir(null), "stack").apply { mkdirs() }
+                java.io.FileOutputStream(java.io.File(dir, "${p.tag.base}_f%02d.dng".format(stackGot))).use { os ->
+                    DngCreator(stackChars ?: module.chars, res).use { it.writeImage(os, img) }
+                }
+            }.onFailure { Log.e(TAG, "stackdebug", it) }
             try {
                 val st = stacker ?: Stacker(stackChars ?: module.chars, res, img.width, img.height).also {
                     stacker = it; stackRef = res; stackThumb = p.thumb
