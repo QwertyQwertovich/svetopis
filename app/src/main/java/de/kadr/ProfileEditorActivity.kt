@@ -61,6 +61,7 @@ class ProfileEditorActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        setAppTaskName()
         store = ProfileStore(this)
         list = store.load()
         index = intent.getIntExtra("index", -1)

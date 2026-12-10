@@ -19,6 +19,7 @@ class SettingsActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        setAppTaskName()
         store = ProfileStore(this)
         settings = AppSettings(this)
         val scroll = ScrollView(this).apply { setBackgroundColor(0xFF0E0E0E.toInt()) }

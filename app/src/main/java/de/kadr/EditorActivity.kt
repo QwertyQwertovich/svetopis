@@ -234,6 +234,7 @@ class EditorActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        setAppTaskName()
         src = Uri.parse(intent.getStringExtra("uri"))
         isDng = intent.getBooleanExtra("dng", false)
         base = intent.getStringExtra("base") ?: "KADR"

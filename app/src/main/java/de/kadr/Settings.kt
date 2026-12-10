@@ -32,3 +32,9 @@ class AppSettings(ctx: Context) {
 
     companion object { const val FOLDER = "DCIM/Kadr" }
 }
+
+/** Recents shows a cached title per task; give it the current (localised) app name explicitly. */
+@Suppress("DEPRECATION")
+fun android.app.Activity.setAppTaskName() {
+    runCatching { setTaskDescription(android.app.ActivityManager.TaskDescription(getString(R.string.app_name))) }
+}

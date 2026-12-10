@@ -161,6 +161,7 @@ class GalleryActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        setAppTaskName()
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.setOnApplyWindowInsetsListener { v, ins -> v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom); ins }
 
