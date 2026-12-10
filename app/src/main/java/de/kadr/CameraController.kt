@@ -480,6 +480,8 @@ class CameraController(private val ctx: Context) {
     private var holdRot = 0
 
     val busy get() = inFlight.get()
+    /** frames exposed since the last startSeries() */
+    val seriesCount = AtomicInteger(0)
 
     private fun makeTag(fmt: Fmt, deviceRot: Int, first: Boolean): Tag {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -529,6 +531,7 @@ class CameraController(private val ctx: Context) {
             val tag = r.tag as? Tag ?: return
             val pp = Pending(tag)
             pending[ts] = pp
+            seriesCount.incrementAndGet()
             if (tag.raw) main.post { pp.thumb = runCatching { sensorThumb(thumbProvider?.invoke()) }.getOrNull() }
             // the click would shake a long exposure: play it when the exposure is over
             if (tag.first && !isLong(r)) main.post { onShutter?.invoke() }
@@ -579,7 +582,6 @@ class CameraController(private val ctx: Context) {
         }
     }
 
-    fun updateHoldShot(shot: Shot) { holdShot = shot }
     fun stopHold() { holding = false }
 
     private fun continueHold(first: Boolean = false) {

@@ -799,6 +799,8 @@ class MainActivity : Activity() {
             ui.postDelayed(this, 120)
             if (!opened || !texture.isAvailable) return
             if (videoMode) { updateReadout(); return }
+            // stills in between upset the preview frames: hold the exposure until the series is saved
+            if (shooting || cam.busy > 0) { updateReadout(); return }
             val ts = texture.surfaceTexture?.timestamp ?: return
             if (ts == lastFrameTs) return
             val frameShot = cam.shotForFrame(ts) ?: return
@@ -910,7 +912,6 @@ class MainActivity : Activity() {
         cam.setPreviewExposure(Shot(pt, pi))
         if (manualT == null) sDial.follow(shot.t)
         if (manualIso == null) isoDial.follow(shot.iso)
-        if (shooting) cam.updateHoldShot(shot)
         updateReadout()
     }
 
@@ -934,7 +935,8 @@ class MainActivity : Activity() {
         if (abs(offStops) >= 0.3) sb.append("   ").append(if (offStops > 0) getString(R.string.dark) + " " else getString(R.string.bright) + " ").append(Fmt3.ev(-offStops))
         if (aeLock) sb.append("   AE-L")
         val busy = cam.busy
-        if (busy > 0) sb.append("   ●$busy")
+        if (shooting) sb.append("   ● ").append(cam.seriesCount.get())
+        else if (busy > 0) sb.append("   ⏳").append(busy)
         readout.text = sb
         sideReadout.text = sb
         readout.setTextColor(if (abs(offStops) >= 0.3) 0xFFFF7070.toInt() else Color.WHITE)
@@ -947,7 +949,7 @@ class MainActivity : Activity() {
     private val holdStart = Runnable {
         if (timer == 0) {
             shooting = true
-            cam.startHold(shot, fmt, deviceRot)
+            cam.seriesCount.set(0); cam.startHold(shot, fmt, deviceRot)
             shutterBtn.scaleX = 0.85f; shutterBtn.scaleY = 0.85f
         }
     }
