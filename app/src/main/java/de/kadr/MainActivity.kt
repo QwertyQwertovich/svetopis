@@ -981,6 +981,9 @@ class MainActivity : Activity() {
                 }
             }
             ui.post(tick)
+        } else if (shot.t >= LONG_EXPOSURE) {
+            // let the phone settle after the finger leaves the button
+            ui.postDelayed({ fire() }, 600)
         } else fire()
     }
 

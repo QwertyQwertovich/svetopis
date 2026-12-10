@@ -70,6 +70,9 @@ class Module(
 
 data class Shot(val t: Double, val iso: Double)
 
+/** from this shutter on a still is treated as shot from a support */
+const val LONG_EXPOSURE = 0.25
+
 private val NUBIA_EXPOSURE = CaptureRequest.Key("com.nubia.chi.exposuretime", Long::class.java)
 
 class CameraController(private val ctx: Context) {
@@ -318,8 +321,11 @@ class CameraController(private val ctx: Context) {
         afRegion?.let { b.set(CaptureRequest.CONTROL_AF_REGIONS, it) }
         if (Build.VERSION.SDK_INT >= 30) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, (module.zoom * userZoom).coerceIn(1f, max(1f, module.zoomMax)))
         val ois = module.chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+        // long stills are shot from a support: a floating OIS lens only smears them (the stock camera turns it off too)
+        val longStill = still && !videoMode && shot.t >= LONG_EXPOSURE
         if (ois != null && ois.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
-            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (longStill) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
     }
 
     private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
@@ -524,9 +530,12 @@ class CameraController(private val ctx: Context) {
             val pp = Pending(tag)
             pending[ts] = pp
             if (tag.raw) main.post { pp.thumb = runCatching { sensorThumb(thumbProvider?.invoke()) }.getOrNull() }
-            if (tag.first) main.post { onShutter?.invoke() }
+            // the click would shake a long exposure: play it when the exposure is over
+            if (tag.first && !isLong(r)) main.post { onShutter?.invoke() }
         }
+        private fun isLong(r: CaptureRequest) = (r.get(CaptureRequest.SENSOR_EXPOSURE_TIME) ?: 0L) >= (LONG_EXPOSURE * 1e9).toLong()
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, res: TotalCaptureResult) {
+            (r.tag as? Tag)?.let { t -> if (t.first && isLong(r)) main.post { onShutter?.invoke() } }
             val ts = res.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
             val p = pending[ts] ?: return
             p.result = res
