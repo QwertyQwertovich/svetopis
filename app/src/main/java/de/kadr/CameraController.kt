@@ -463,7 +463,8 @@ class CameraController(private val ctx: Context) {
 
     // ---------------- capture ----------------
 
-    private data class Tag(val base: String, val raw: Boolean, val jpeg: Boolean, val exifOrientation: Int, val first: Boolean, val loc: android.location.Location?, val heading: Double = Double.NaN, val headingTrue: Boolean = false, val eq: Int = 0)
+    private data class Tag(val base: String, val raw: Boolean, val jpeg: Boolean, val exifOrientation: Int, val first: Boolean, val loc: android.location.Location?, val heading: Double = Double.NaN, val headingTrue: Boolean = false, val eq: Int = 0,
+        val stackN: Int = 0, val stackEv: Double = 0.0, val stackFmt: Fmt = Fmt.RAW)
     private class Pending(val tag: Tag) { var result: TotalCaptureResult? = null; var rawDone = false; var jpegDone = false; @Volatile var thumb: android.graphics.Bitmap? = null }
 
     private fun finish(ts: Long, p: Pending) {
@@ -547,6 +548,7 @@ class CameraController(private val ctx: Context) {
         }
         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
             val tag = r.tag as? Tag ?: return
+            if (tag.stackN > 0) { stackExec.execute { stackFailed++; stackMaybeFinish() }; return }
             if (tag.raw) inFlight.decrementAndGet()
             if (tag.jpeg) inFlight.decrementAndGet()
             main.post { onError?.invoke(ctx.getString(R.string.shot_failed, f.reason)) }
@@ -637,9 +639,90 @@ class CameraController(private val ctx: Context) {
         }
     }
 
+    // ---------------- experimental: handheld stack ----------------
+
+    private val stackExec = Executors.newSingleThreadExecutor()
+    private var stacker: Stacker? = null
+    private var stackRef: TotalCaptureResult? = null
+    private var stackChars: CameraCharacteristics? = null
+    private var stackTag: Tag? = null
+    private var stackThumb: android.graphics.Bitmap? = null
+    private var stackGot = 0; private var stackFailed = 0
+    /** (frames merged, frames shot) */
+    var onStacked: ((Int, Int) -> Unit)? = null
+
+    /** n short RAW frames, aligned and averaged into one DNG; extraEv = light they lack against the wanted exposure */
+    fun captureStack(frame: Shot, n: Int, extraEv: Double, fmt: Fmt, deviceRot: Int) {
+        handler.post {
+            val s = session ?: return@post
+            if (rawReader == null) return@post
+            val base = makeTag(Fmt.RAW, deviceRot, true).copy(raw = true, jpeg = false, stackN = n, stackEv = extraEv, stackFmt = fmt)
+            stackExec.execute { stacker = null; stackRef = null; stackGot = 0; stackFailed = 0; stackTag = base; stackThumb = null }
+            stackChars = module.chars
+            val list = (0 until n).mapNotNull { buildStill(frame, base.copy(first = it == 0), deviceRot) }
+            inFlight.incrementAndGet()
+            try { s.captureBurst(list, stillCallback, handler) }
+            catch (e: Exception) { inFlight.decrementAndGet(); main.post { onError?.invoke(ctx.getString(R.string.capture_err, e.message ?: "")) } }
+        }
+    }
+
+    private fun stackFrame(img: Image, p: Pending) {
+        val res = p.result!!
+        stackExec.execute {
+            try {
+                val st = stacker ?: Stacker(stackChars ?: module.chars, res, img.width, img.height).also {
+                    stacker = it; stackRef = res; stackThumb = p.thumb
+                }
+                st.add(img)
+            } catch (e: Throwable) { Log.e(TAG, "stack", e) } finally { img.close() }
+            stackGot++
+            stackMaybeFinish()
+        }
+    }
+
+    private fun stackMaybeFinish() {
+        val tag = stackTag ?: return
+        if (stackGot + stackFailed < tag.stackN) return
+        val st = stacker; val ref = stackRef; val chars = stackChars
+        stacker = null; stackTag = null
+        if (st == null || ref == null || chars == null) { done(); return }
+        try {
+            val buf = st.result()
+            val dng = DngCreator(chars, ref)
+            dng.setOrientation(tag.exifOrientation)
+            stackThumb?.let { runCatching { dng.setThumbnail(it) } }
+            tag.loc?.let { runCatching { dng.setLocation(it) } }
+            val bos = java.io.ByteArrayOutputStream(buf.capacity() + 1_000_000)
+            dng.writeByteBuffer(bos, stackRefSize!!, buf, 0)
+            dng.close()
+            var bytes = bos.toByteArray()
+            if (fixRawColor) DngFix.fixCalibration(bytes)
+            DngFix.setStacked(bytes, tag.stackEv, st.used)
+            artist?.takeIf { it.isNotBlank() }?.let { a -> bytes = DngFix.setAscii(bytes, mapOf(315 to a, 33432 to "© $a")) }
+            if (!tag.heading.isNaN() && tag.loc != null) bytes = DngFix.setGpsDirection(bytes, tag.heading, tag.headingTrue)
+            val keepDng = tag.stackFmt != Fmt.JPEG
+            val src: Uri? = if (keepDng) write("${tag.base}.dng", "image/x-adobe-dng") { it.write(bytes) }
+                else java.io.File(ctx.cacheDir, "${tag.base}.dng").also { it.writeBytes(bytes) }.let { Uri.fromFile(it) }
+            if (src != null && tag.stackFmt != Fmt.RAW) runCatching {
+                val bmp = PhotoIO.decodeFull(ctx, src)
+                try { PhotoIO.saveJpeg(ctx, bmp, "${tag.base}.jpg", src, true, System.currentTimeMillis()) } finally { bmp.recycle() }
+            }.onFailure { Log.e(TAG, "stack jpg", it) }
+            if (!keepDng) src?.path?.let { java.io.File(it).delete() }
+            val used = st.used; val n = tag.stackN
+            main.post { onStacked?.invoke(used, n) }
+        } catch (e: Throwable) {
+            Log.e(TAG, "stack save", e)
+            main.post { onError?.invoke("Stack: ${e.message}") }
+        }
+        done()
+    }
+
+    private var stackRefSize: Size? = null
+
     private fun saveRaw(img: Image, p: Pending) {
         val res = p.result!!
         p.rawDone = true; finish(img.timestamp, p)
+        if (p.tag.stackN > 0) { stackRefSize = Size(img.width, img.height); stackFrame(img, p); return }
         val chars = module.chars
         saver.execute {
             try {

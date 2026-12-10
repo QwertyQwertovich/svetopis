@@ -219,4 +219,8 @@
     <string name="pe_point">Punto scelto: %1$d di %2$d</string>
     <string name="pe_add_point">＋ punto</string>
     <string name="pe_del_point">− punto</string>
+    <string name="stack_short">Stack</string>
+    <string name="stack_hold">Fermo: %1$d fotogrammi</string>
+    <string name="stack_done">Stack: %1$d di %2$d fotogrammi uniti</string>
+    <string name="stack_hint">Sperimentale. Se il tempo è più lungo di quello sicuro a mano libera, vengono scattati più fotogrammi RAW brevi, allineati e uniti in un DNG (e JPG). Tieni il telefono il più fermo possibile.</string>
 </resources>

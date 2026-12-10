@@ -219,4 +219,8 @@
     <string name="pe_point">Seçili nokta: %1$d / %2$d</string>
     <string name="pe_add_point">＋ nokta</string>
     <string name="pe_del_point">− nokta</string>
+    <string name="stack_short">Yığın</string>
+    <string name="stack_hold">Sabit tut: %1$d kare</string>
+    <string name="stack_done">Yığın: %2$d karenin %1$d tanesi birleşti</string>
+    <string name="stack_hint">Deneysel. Enstantane elde güvenli olandan uzunsa birkaç kısa RAW kare çekilir, hizalanır ve tek bir DNG (ve JPG) olarak birleştirilir. Telefonu olabildiğince sabit tut.</string>
 </resources>

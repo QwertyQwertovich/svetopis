@@ -219,4 +219,8 @@
     <string name="pe_point">Wybrany punkt: %1$d z %2$d</string>
     <string name="pe_add_point">＋ punkt</string>
     <string name="pe_del_point">− punkt</string>
+    <string name="stack_short">Stos</string>
+    <string name="stack_hold">Nie ruszaj: %1$d klatek</string>
+    <string name="stack_done">Stos: połączono %1$d z %2$d klatek</string>
+    <string name="stack_hint">Eksperymentalne. Gdy czas jest dłuższy niż bezpieczny z ręki, robionych jest kilka krótkich klatek RAW, które są wyrównywane i łączone w jeden DNG (i JPG). Trzymaj telefon jak najstabilniej.</string>
 </resources>

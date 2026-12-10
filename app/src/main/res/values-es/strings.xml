@@ -219,4 +219,8 @@
     <string name="pe_point">Punto elegido: %1$d de %2$d</string>
     <string name="pe_add_point">＋ punto</string>
     <string name="pe_del_point">− punto</string>
+    <string name="stack_short">Pila</string>
+    <string name="stack_hold">Quieto: %1$d fotogramas</string>
+    <string name="stack_done">Pila: %1$d de %2$d fotogramas unidos</string>
+    <string name="stack_hint">Experimental. Si la exposición es más larga de lo seguro a pulso, se toman varios fotogramas RAW cortos, se alinean y se unen en un DNG (y JPG). Mantén el teléfono lo más quieto posible.</string>
 </resources>

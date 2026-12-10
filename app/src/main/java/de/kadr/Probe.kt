@@ -43,15 +43,16 @@ object Probe {
             if (mode) runCatching { b.set(kI("com.nubia.chi.slow_shutter_mode"), 1) }
             if (tag) runCatching { b.set(kL("com.nubia.chi.exposuretime"), t) }
         }
+        val ON = CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON; val OFF = CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+        fun ois(b: CaptureRequest.Builder, m: Int) {
+            b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, m)
+        }
         val cases = listOf(
-            Case("plain 0.1s", SessionConfiguration.SESSION_REGULAR) { manual(it, s1 / 10, 100) },
-            Case("plain 0.5s", SessionConfiguration.SESSION_REGULAR) { manual(it, s1 / 2, 100) },
-            Case("nubia 0.5s", SessionConfiguration.SESSION_REGULAR) { nubia(it, s1 / 2, 100) },
-            Case("nubia 2s", SessionConfiguration.SESSION_REGULAR) { nubia(it, 2 * s1, 100) },
-            Case("nubia mode only 2s", SessionConfiguration.SESSION_REGULAR) { nubia(it, 2 * s1, 100, tag = false) },
-            Case("nubia tag only 2s", SessionConfiguration.SESSION_REGULAR) { nubia(it, 2 * s1, 100, mode = false) },
-            Case("nubia 8s", SessionConfiguration.SESSION_REGULAR) { nubia(it, 8 * s1, 100) },
-            Case("nubia 30s", SessionConfiguration.SESSION_REGULAR) { nubia(it, 30 * s1, 100) },
+            Case("ois ON a", SessionConfiguration.SESSION_REGULAR) { ois(it, ON) },
+            Case("ois OFF a", SessionConfiguration.SESSION_REGULAR) { ois(it, OFF) },
+            Case("ois ON b", SessionConfiguration.SESSION_REGULAR) { ois(it, ON) },
+            Case("ois OFF b", SessionConfiguration.SESSION_REGULAR) { ois(it, OFF) },
         )
         Thread {
             val dev = arrayOfNulls<CameraDevice>(1)
@@ -67,12 +68,27 @@ object Probe {
             for (c in cases) {
                 val reader = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 4)
                 val lum = ArrayList<Int>()
+                val shifts = ArrayList<Double>()
+                var prevSmall: IntArray? = null
                 reader.setOnImageAvailableListener({ r ->
                     r.acquireLatestImage()?.let { im ->
                         val p = im.planes[0]; val buf = p.buffer; var sum = 0L; var n = 0
                         var y = 0
                         while (y < im.height) { var x = 0; while (x < im.width) { sum += buf.get(y * p.rowStride + x).toInt() and 0xFF; n++; x += 16 }; y += 16 }
                         synchronized(lum) { lum += (sum / n).toInt() }
+                        // 80x60 luma, best whole-pixel shift vs previous frame within ±6
+                        val sw = 80; val sh = 60; val sm = IntArray(sw * sh)
+                        for (yy in 0 until sh) for (xx in 0 until sw) sm[yy * sw + xx] = buf.get((yy * im.height / sh) * p.rowStride + xx * im.width / sw).toInt() and 0xFF
+                        prevSmall?.let { pv ->
+                            var best = Long.MAX_VALUE; var bdx = 0; var bdy = 0
+                            for (dy in -6..6) for (dx in -6..6) {
+                                var sad = 0L
+                                for (yy in 8 until sh - 8) for (xx in 8 until sw - 8) sad += kotlin.math.abs(sm[yy * sw + xx] - pv[(yy + dy) * sw + xx + dx])
+                                if (sad < best) { best = sad; bdx = dx; bdy = dy }
+                            }
+                            synchronized(lum) { shifts += kotlin.math.hypot(bdx.toDouble(), bdy.toDouble()) }
+                        }
+                        prevSmall = sm
                         im.close()
                     }
                 }, h)
@@ -90,6 +106,7 @@ object Probe {
                 val s = sess[0]
                 if (s == null) { out.append("${c.name}: configure failed\n"); reader.close(); continue }
                 val res = ArrayList<String>()
+                var resOis = -2
                 try {
                     val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                     b.addTarget(reader.surface)
@@ -103,11 +120,10 @@ object Probe {
                             synchronized(res) { res += "t=%.4f f=%.4f iso=%d boost=%d".format(t / 1e9, f / 1e9, iso, boost) }
                         }
                     }, h)
-                    val req = (c.name.substringAfterLast(' ').removeSuffix("s").toDoubleOrNull() ?: 1.0)
-                    Thread.sleep(maxOf(4500L, (req * 3000 + 2500).toLong()))
+                    Thread.sleep(6000)
                     s.stopRepeating()
                 } catch (e: Throwable) { res += "req ${e.javaClass.simpleName} ${e.message}" }
-                synchronized(res) { out.append("${c.name}: frames=${res.size} last=${res.takeLast(1)} luma=${synchronized(lum) { lum.takeLast(3) }}\n") }
+                synchronized(res) { out.append("${c.name}: frames=${res.size} last=${res.takeLast(1)} luma=${synchronized(lum) { lum.takeLast(1) }} jitter=${synchronized(lum) { "%.2f px/frame over %d".format(shifts.average(), shifts.size) }} oisRes=${resOis}\n") }
                 s.close(); Thread.sleep(400); reader.close()
             }
             d.close()

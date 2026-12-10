@@ -10,8 +10,8 @@ android {
         applicationId = "de.kadr"
         minSdk = 29
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.6.5"
+        versionCode = 18
+        versionName = "1.7"
     }
     buildTypes {
         release {

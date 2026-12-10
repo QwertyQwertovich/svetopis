@@ -219,4 +219,8 @@
     <string name="pe_point">Выбрана точка %1$d из %2$d</string>
     <string name="pe_add_point">＋ точка</string>
     <string name="pe_del_point">− точка</string>
+    <string name="stack_short">Стек</string>
+    <string name="stack_hold">Держи неподвижно: %1$d кадров</string>
+    <string name="stack_done">Стек: склеено %1$d из %2$d кадров</string>
+    <string name="stack_hint">Экспериментально. Если выдержка длиннее безопасной для съёмки с рук, снимается несколько коротких RAW-кадров, они выравниваются и склеиваются в один DNG (и JPG). Держи телефон как можно неподвижнее.</string>
 </resources>

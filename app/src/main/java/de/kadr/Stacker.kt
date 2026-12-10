@@ -1,0 +1,169 @@
+package de.kadr
+
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureResult
+import android.media.Image
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Experimental handheld "long exposure": several short RAW frames are aligned to the first one
+ * and averaged in the Bayer domain. Shifts are whole 2x2 Bayer cells, so the colour pattern stays intact.
+ * Where a frame differs from the reference by more than its noise (something moved), only the reference is used.
+ * Output: 16-bit Bayer data with black 0 and white 65535, like the merged RAWs of other phones.
+ */
+class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: Int, private val h: Int) {
+    private val qw = w / 2; private val qh = h / 2
+    private val black = FloatArray(4)                 // by (row % 2) * 2 + col % 2
+    private val white: Float
+    private val range: Float
+    private val noiseS: Double; private val noiseO: Double
+
+    private val acc = FloatArray(w * h)
+    private val cnt = ByteArray(qw * qh)
+    private val frame = ShortArray(w * h)
+    private var refPyr: Array<IntArray>? = null
+    private val pyrW = IntArray(LEVELS); private val pyrH = IntArray(LEVELS)
+    var frames = 0; private set
+    var used = 0; private set
+
+    init {
+        val dyn = ref.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)
+        val pat = chars.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
+        for (r in 0..1) for (c in 0..1) black[r * 2 + c] = dyn?.getOrNull(r * 2 + c) ?: pat?.getOffsetForIndex(c, r)?.toFloat() ?: 64f
+        white = (ref.get(CaptureResult.SENSOR_DYNAMIC_WHITE_LEVEL) ?: chars.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL) ?: 1023).toFloat()
+        range = white - black.average().toFloat()
+        val np = ref.get(CaptureResult.SENSOR_NOISE_PROFILE)
+        noiseS = np?.map { it.first }?.average() ?: 0.0005
+        noiseO = np?.map { it.second }?.average() ?: 0.00002
+        var lw = qw; var lh = qh
+        for (l in 0 until LEVELS) { pyrW[l] = lw; pyrH[l] = lh; lw /= 2; lh /= 2 }
+    }
+
+    private fun read(img: Image) {
+        val p = img.planes[0]
+        val buf = p.buffer.order(ByteOrder.LITTLE_ENDIAN)
+        val rs = p.rowStride
+        val sb = buf.asShortBuffer()
+        for (y in 0 until h) { sb.position(y * rs / 2); sb.get(frame, y * w, w) }
+    }
+
+    /** quad luma (sum of the 2x2 cell), then halving levels */
+    private fun pyramid(): Array<IntArray> {
+        val out = Array(LEVELS) { IntArray(pyrW[it] * pyrH[it]) }
+        val q = out[0]
+        for (y in 0 until qh) {
+            val r0 = 2 * y * w; val r1 = r0 + w
+            for (x in 0 until qw) {
+                val c = 2 * x
+                q[y * qw + x] = (frame[r0 + c].toInt() and 0xFFFF) + (frame[r0 + c + 1].toInt() and 0xFFFF) +
+                    (frame[r1 + c].toInt() and 0xFFFF) + (frame[r1 + c + 1].toInt() and 0xFFFF)
+            }
+        }
+        for (l in 1 until LEVELS) {
+            val a = out[l - 1]; val aw = pyrW[l - 1]; val b = out[l]; val bw = pyrW[l]
+            for (y in 0 until pyrH[l]) for (x in 0 until bw) {
+                val i = 2 * y * aw + 2 * x
+                b[y * bw + x] = (a[i] + a[i + 1] + a[i + aw] + a[i + aw + 1]) shr 2
+            }
+        }
+        return out
+    }
+
+    private fun sad(a: IntArray, b: IntArray, lw: Int, lh: Int, dx: Int, dy: Int, step: Int, mx: Int, my: Int): Long {
+        var s = 0L
+        var y = my
+        while (y < lh - my) {
+            val ra = y * lw; val rb = (y + dy) * lw + dx
+            var x = mx
+            while (x < lw - mx) { s += abs(a[ra + x] - b[rb + x]); x += step }
+            y += step
+        }
+        return s
+    }
+
+    /** whole-cell shift that maps the reference onto this frame (frame = ref shifted by d) */
+    private fun align(ref: Array<IntArray>, cur: Array<IntArray>): Pair<Int, Int> {
+        var dx = 0; var dy = 0
+        for (l in LEVELS - 1 downTo 0) {
+            val lw = pyrW[l]; val lh = pyrH[l]
+            val r = if (l == LEVELS - 1) 10 else 2
+            val margin = max(r + abs(dx) + 2, lw / 10)
+            val mY = max(r + abs(dy) + 2, lh / 10)
+            val step = if (l >= 2) 1 else if (l == 1) 2 else 4
+            var best = Long.MAX_VALUE; var bx = dx; var by = dy
+            for (yy in dy - r..dy + r) for (xx in dx - r..dx + r) {
+                if (abs(xx) >= margin || abs(yy) >= mY) continue
+                val s = sad(ref[l], cur[l], lw, lh, xx, yy, step, margin, mY)
+                if (s < best) { best = s; bx = xx; by = yy }
+            }
+            dx = bx; dy = by
+            if (l > 0) { dx *= 2; dy *= 2 }
+        }
+        return dx to dy
+    }
+
+    fun add(img: Image) {
+        read(img)
+        frames++
+        val pyr = pyramid()
+        val ref = refPyr
+        if (ref == null) {
+            refPyr = pyr
+            for (y in 0 until h) for (x in 0 until w) {
+                val i = y * w + x
+                acc[i] = (frame[i].toInt() and 0xFFFF) - black[(y and 1) * 2 + (x and 1)]
+            }
+            cnt.fill(1); used = 1
+            return
+        }
+        val (dx, dy) = align(ref, pyr)
+        val q0 = ref[0]; val q1 = pyr[0]
+        val bSum = black.sum()
+        var taken = 0L
+        for (qy in 0 until qh) {
+            val sy = qy + dy
+            if (sy < 0 || sy >= qh) continue
+            for (qx in 0 until qw) {
+                val sx = qx + dx
+                if (sx < 0 || sx >= qw) continue
+                val a = q0[qy * qw + qx] - bSum; val b = q1[sy * qw + sx] - bSum
+                // noise of a 2x2 sum, both frames: var = 2 * 4 * (S*x + O) * range^2, x = mean level of the cell
+                val xn = (max(a, 0f) / 4f / range).toDouble()
+                val v = 8.0 * (noiseS * xn + noiseO) * range * range
+                val d = (a - b).toDouble()
+                if (d * d > 12.0 * v + 64.0) continue
+                val c = cnt[qy * qw + qx]
+                if (c >= 120) continue
+                cnt[qy * qw + qx] = (c + 1).toByte()
+                taken++
+                val o = 2 * qy * w + 2 * qx; val s = 2 * sy * w + 2 * sx
+                acc[o] += (frame[s].toInt() and 0xFFFF) - black[0]
+                acc[o + 1] += (frame[s + 1].toInt() and 0xFFFF) - black[1]
+                acc[o + w] += (frame[s + w].toInt() and 0xFFFF) - black[2]
+                acc[o + w + 1] += (frame[s + w + 1].toInt() and 0xFFFF) - black[3]
+            }
+        }
+        if (taken > qw.toLong() * qh / 4) used++
+    }
+
+    /** average, scaled to 0..65535 over the sensor's own black..white */
+    fun result(): ByteBuffer {
+        val out = ByteBuffer.allocateDirect(w * h * 2).order(ByteOrder.LITTLE_ENDIAN)
+        val k = 65535f / range
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = y * w + x
+            val c = cnt[(y / 2) * qw + x / 2].toInt()
+            val v = (acc[i] / c * k).roundToInt().coerceIn(0, 65535)
+            out.putShort(v.toShort())
+        }
+        out.rewind()
+        return out
+    }
+
+    companion object { private const val LEVELS = 5 }
+}

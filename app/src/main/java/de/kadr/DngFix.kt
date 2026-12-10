@@ -14,6 +14,50 @@ object DngFix {
     private const val CAL1 = 50723
     private const val CAL2 = 50724
 
+    /** IFD0 entry offset of a tag, or -1 */
+    private fun entry(b: ByteBuffer, tag: Int): Int {
+        val ifd = b.getInt(4)
+        val n = b.getShort(ifd).toInt() and 0xFFFF
+        for (i in 0 until n) {
+            val e = ifd + 2 + 12 * i
+            if ((b.getShort(e).toInt() and 0xFFFF) == tag) return e
+        }
+        return -1
+    }
+
+    /**
+     * For a merged (stacked) frame: black 0 / white 65535, extra BaselineExposure (the light the short
+     * frames lacked) and a noise profile divided by the number of frames. All in place.
+     */
+    fun setStacked(d: ByteArray, extraEv: Double, frames: Int) {
+        if (d.size < 16 || d[0] != 'I'.code.toByte()) return
+        val b = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN)
+        entry(b, 50714).takeIf { it > 0 }?.let { e ->               // BlackLevel
+            val type = b.getShort(e + 2).toInt(); val cnt = b.getInt(e + 4)
+            when (type) {
+                5 -> { val off = b.getInt(e + 8); for (k in 0 until cnt) { b.putInt(off + 8 * k, 0); b.putInt(off + 8 * k + 4, 1) } }
+                3 -> if (cnt <= 2) { b.putShort(e + 8, 0); b.putShort(e + 10, 0) } else { val off = b.getInt(e + 8); for (k in 0 until cnt) b.putShort(off + 2 * k, 0) }
+                4 -> if (cnt == 1) b.putInt(e + 8, 0) else { val off = b.getInt(e + 8); for (k in 0 until cnt) b.putInt(off + 4 * k, 0) }
+            }
+        }
+        entry(b, 50717).takeIf { it > 0 }?.let { e ->               // WhiteLevel
+            when (b.getShort(e + 2).toInt()) { 4 -> b.putInt(e + 8, 65535); 3 -> b.putShort(e + 8, 0xFFFF.toShort()) }
+        }
+        entry(b, 50730).takeIf { it > 0 }?.let { e ->               // BaselineExposure
+            if (b.getShort(e + 2).toInt() == 10) {
+                val off = b.getInt(e + 8)
+                val old = b.getInt(off).toDouble() / b.getInt(off + 4).coerceAtLeast(1)
+                b.putInt(off, ((old + extraEv) * 100).roundToIntSafe()); b.putInt(off + 4, 100)
+            }
+        }
+        entry(b, 51041).takeIf { it > 0 }?.let { e ->               // NoiseProfile (doubles S,O per channel)
+            if (b.getShort(e + 2).toInt() == 12) {
+                val off = b.getInt(e + 8); val cnt = b.getInt(e + 4)
+                for (k in 0 until cnt) b.putDouble(off + 8 * k, b.getDouble(off + 8 * k) / frames.coerceAtLeast(1))
+            }
+        }
+    }
+
     fun fixCalibration(d: ByteArray): Boolean {
         if (d.size < 16) return false
         val order = when {

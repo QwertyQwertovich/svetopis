@@ -219,4 +219,8 @@
     <string name="pe_point">Point choisi : %1$d sur %2$d</string>
     <string name="pe_add_point">＋ point</string>
     <string name="pe_del_point">− point</string>
+    <string name="stack_short">Pile</string>
+    <string name="stack_hold">Ne bougez pas : %1$d images</string>
+    <string name="stack_done">Pile : %1$d images sur %2$d fusionnées</string>
+    <string name="stack_hint">Expérimental. Si la pose est plus longue que ce qui est sûr à main levée, plusieurs images RAW courtes sont prises, alignées et fusionnées en un DNG (et JPG). Tenez le téléphone aussi immobile que possible.</string>
 </resources>

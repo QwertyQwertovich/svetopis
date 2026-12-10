@@ -219,4 +219,8 @@
     <string name="pe_point">已选点：%1$d / %2$d</string>
     <string name="pe_add_point">＋ 点</string>
     <string name="pe_del_point">− 点</string>
+    <string name="stack_short">堆栈</string>
+    <string name="stack_hold">保持稳定：%1$d 帧</string>
+    <string name="stack_done">堆栈：已合成 %1$d/%2$d 帧</string>
+    <string name="stack_hint">实验功能。当快门长于手持安全值时，会拍摄多张短 RAW 帧，对齐后合成为一个 DNG（和 JPG）。请尽量保持手机稳定。</string>
 </resources>

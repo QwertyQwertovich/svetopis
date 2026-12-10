@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private var zoomFromDial = false
     private lateinit var zoomHome: LinearLayout
     private lateinit var profChip: Chip
+    private lateinit var stackChip: Chip
     private val fmtChips = HashMap<Fmt, Chip>()
     private lateinit var gridChip: Chip; private lateinit var histChip: Chip; private lateinit var levelChip: Chip
     private lateinit var bktChip: Chip; private lateinit var snapChip: Chip; private lateinit var modeChip: Chip
@@ -125,6 +126,7 @@ class MainActivity : Activity() {
         cam.onShutter = { if (settings.sound) sound.play(MediaActionSound.SHUTTER_CLICK); overlay.flash() }
         cam.thumbProvider = { if (texture.isAvailable) texture.getBitmap(192, 256) else null }
         cam.onSaved = { uri, raw, bytes -> onSaved(uri, raw, bytes) }
+        cam.onStacked = { used, n -> loadLastThumb(); Toast.makeText(this, getString(R.string.stack_done, used, n), Toast.LENGTH_SHORT).show(); updateReadout() }
         cam.onVideoSaved = { Toast.makeText(this, getString(R.string.video_saved), Toast.LENGTH_SHORT).show(); loadLastThumb() }
         val need = ArrayList<String>()
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) need += Manifest.permission.CAMERA
@@ -409,6 +411,18 @@ class MainActivity : Activity() {
             cam.videoStab = prefs.getBoolean("stab", true); cam.photoOis = prefs.getBoolean("ois", true)
             cam.refresh(); refreshChips()
         } }
+        stackChip = Chip(this, getString(R.string.stack_short)).apply {
+            setOnClickListener {
+                val on = !prefs.getBoolean("stack", false)
+                prefs.edit().putBoolean("stack", on).apply()
+                if (on && !prefs.getBoolean("stackHint", false)) {
+                    prefs.edit().putBoolean("stackHint", true).apply()
+                    android.app.AlertDialog.Builder(this@MainActivity).setTitle(getString(R.string.stack_short))
+                        .setMessage(getString(R.string.stack_hint)).setPositiveButton("OK", null).show()
+                }
+                refreshChips()
+            }
+        }
         profChip = Chip(this, "").apply {
             setOnClickListener { nextProfile() }
             longPress = true
@@ -423,7 +437,7 @@ class MainActivity : Activity() {
             longPress = true
             setOnLongClickListener { askTimer(); true }
         }
-        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, profChip, vqChip, stabChip, micChip, snapChip)) {
+        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, profChip, stackChip, vqChip, stabChip, micChip, snapChip)) {
             // small squares: they turn with the phone like the other round buttons
             c.bgAlpha = 180; c.maxLines = 2
             c.setPadding(dpi(3f), dpi(3f), dpi(3f), dpi(3f))
@@ -431,7 +445,7 @@ class MainActivity : Activity() {
             side.addView(c, LinearLayout.LayoutParams(dpi(40f), dpi(40f)).apply { bottomMargin = dpi(5f) })
         }
         snapChip.setAutoSizeTextTypeUniformWithConfiguration(14, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, profChip, stabChip, micChip, snapChip)) c.maxLines = 1 // no word splitting
+        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, profChip, stackChip, stabChip, micChip, snapChip)) c.maxLines = 1 // no word splitting
         pv.addView(side, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = dpi(62f); rightMargin = dpi(8f) })
 
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -518,7 +532,7 @@ class MainActivity : Activity() {
         refreshModules()
         buildProfileRow()
         rotating.clear()
-        rotating += fmtChips.values; rotating += listOf(gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, profChip, vqChip, stabChip, micChip, snapChip, thumb, modeChip, edit, hist, countdown)
+        rotating += fmtChips.values; rotating += listOf(gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, profChip, stackChip, vqChip, stabChip, micChip, snapChip, thumb, modeChip, edit, hist, countdown)
         for (i in 0 until moduleRow.childCount) rotating += moduleRow.getChildAt(i)
     }
 
@@ -656,6 +670,8 @@ class MainActivity : Activity() {
         micChip.on = prefs.getBoolean("mic", true)
         meterChip.visibility = if (videoMode) View.GONE else View.VISIBLE
         profChip.visibility = if (videoMode) View.GONE else View.VISIBLE
+        stackChip.visibility = profChip.visibility
+        stackChip.on = prefs.getBoolean("stack", false)
         modeChip.text = if (videoMode) "📷" else "🎬"
         timerChip.text = if (timer == 0) getString(R.string.timer_off) else getString(R.string.timer_s, timer)
         afChip.text = when {
@@ -993,7 +1009,28 @@ class MainActivity : Activity() {
         } else fire()
     }
 
+    /** frames for a handheld stack, or null when the shutter is short enough for one frame */
+    private fun stackPlan(): Triple<Shot, Int, Double>? {
+        val m = cam.module
+        val t = shot.t; val iso = shot.iso
+        val eq = (m.eqFocal * cam.userZoom).coerceAtLeast(10f)
+        val safe = (2.0 / eq).coerceIn(1 / 60.0, 1 / 15.0)
+        if (t <= safe * 1.25) return null
+        var n = ceil(t / safe).toInt().coerceIn(2, 16)
+        var tf = t / n
+        var isoF = iso
+        if (t / safe > 16) { tf = safe; isoF = iso * t / (16 * safe) }
+        isoF = isoF.coerceIn(m.isoMin, m.isoRange.upper.toDouble())
+        val extra = log2(t * iso / (tf * isoF)).coerceAtLeast(0.0)
+        return Triple(Shot(tf, isoF), n, extra)
+    }
+
     private fun fire() {
+        if (!prefs.getBoolean("bkt", false) && prefs.getBoolean("stack", false) && cam.rawAvailable) stackPlan()?.let { (frame, n, extra) ->
+            Toast.makeText(this, getString(R.string.stack_hold, n), Toast.LENGTH_SHORT).show()
+            cam.captureStack(frame, n, extra, fmt, deviceRot)
+            return
+        }
         if (prefs.getBoolean("bkt", false))
             cam.captureBracket(shot, fmt, prefs.getInt("bktN", 3), prefs.getFloat("bktS", 1f).toDouble(), deviceRot)
         else cam.capture(shot, fmt, prof.burst.coerceIn(1, 20), deviceRot)
