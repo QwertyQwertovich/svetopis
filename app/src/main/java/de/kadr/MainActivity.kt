@@ -22,6 +22,7 @@ import android.os.Looper
 import android.view.*
 import android.widget.*
 import kotlin.math.*
+import java.util.Locale
 
 class MainActivity : Activity() {
 
@@ -44,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var thumb: ImageView
     private lateinit var shutterBtn: View
     private lateinit var moduleRow: LinearLayout
+    private lateinit var zoomChip: Chip
     private lateinit var profileRow: LinearLayout
     private val fmtChips = HashMap<Fmt, Chip>()
     private lateinit var gridChip: Chip; private lateinit var histChip: Chip; private lateinit var levelChip: Chip
@@ -238,6 +240,7 @@ class MainActivity : Activity() {
             sideReadout.translationX = if (deviceRot == 90) off else -off
         }
         overlay.uiRotation = deviceRot
+        for (d in listOf(sDial, isoDial, evDial, wbDial)) d.uiRot = deviceRot
     }
 
     // ------------------------------------------------------------------ UI
@@ -334,6 +337,11 @@ class MainActivity : Activity() {
             alpha = 0.92f
         }
         bottomOverlay.addView(wbDial, LinearLayout.LayoutParams(-1, dpi(46f)).apply { bottomMargin = dpi(6f) })
+        zoomChip = Chip(this, "1×").apply {
+            textSize = 13f; bgAlpha = 170; setPadding(0, 0, 0, 0); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setOnClickListener { setZoom(if (cam.userZoom > 1.05f) 1f else 2f) }
+        }
+        bottomOverlay.addView(zoomChip, LinearLayout.LayoutParams(dpi(42f), dpi(42f)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dpi(6f) })
         bottomOverlay.addView(moduleRow)
         pv.addView(bottomOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -373,9 +381,9 @@ class MainActivity : Activity() {
             setOnLongClickListener { askTimer(); true }
         }
         for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, snapChip)) {
-            c.textSize = 13f; c.bgAlpha = 200; c.maxLines = 1
-            c.setPadding(dpi(6f), dpi(7f), dpi(6f), dpi(7f))
-            side.addView(c, LinearLayout.LayoutParams(dpi(104f), -2).apply { bottomMargin = dpi(6f) })
+            c.textSize = 11.5f; c.bgAlpha = 190; c.maxLines = 1
+            c.setPadding(dpi(4f), 0, dpi(4f), 0)
+            side.addView(c, LinearLayout.LayoutParams(dpi(76f), dpi(30f)).apply { bottomMargin = dpi(5f) })
         }
         pv.addView(side, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = dpi(62f); rightMargin = dpi(8f) })
 
@@ -389,7 +397,13 @@ class MainActivity : Activity() {
                 updateReadout()
             }
         })
-        overlay.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
+        val sgd = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(d: ScaleGestureDetector): Boolean { setZoom(cam.userZoom * d.scaleFactor); return true }
+        })
+        overlay.setOnTouchListener { _, e ->
+            sgd.onTouchEvent(e)
+            if (sgd.isInProgress || e.pointerCount > 1) true else gd.onTouchEvent(e)
+        }
         root.addView(pv, LinearLayout.LayoutParams(sw, sw * 4 / 3))
 
         // ---- controls
@@ -456,7 +470,7 @@ class MainActivity : Activity() {
 
         root.addView(ctl, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
-        root.post { applyUiRotation() }
+        root.post { applyUiRotation(); refreshZoom() }
 
         gridChip.on = prefs.getBoolean("grid", true); overlay.grid = gridChip.on
         histChip.on = prefs.getBoolean("hist", true); hist.visibility = if (histChip.on) View.VISIBLE else View.GONE
@@ -465,7 +479,7 @@ class MainActivity : Activity() {
         refreshModules()
         buildProfileRow()
         rotating.clear()
-        rotating += fmtChips.values; rotating += listOf(gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, snapChip, thumb, modeChip, edit, hist, countdown)
+        rotating += fmtChips.values; rotating += listOf(zoomChip, gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, snapChip, thumb, modeChip, edit, hist, countdown)
         for (i in 0 until moduleRow.childCount) rotating += moduleRow.getChildAt(i)
     }
 
@@ -508,6 +522,26 @@ class MainActivity : Activity() {
         fmt = f
         fmtChips.forEach { (k, c) -> c.on = k == f }
         if (save) prefs.edit().putString("fmt", f.name).apply()
+        if (::zoomChip.isInitialized) { if (f == Fmt.RAW) setZoom(1f) else refreshZoom() }
+    }
+
+    /** digital zoom: crops JPG and video; a DNG always keeps the whole sensor, so plain RAW has none */
+    private fun setZoom(z: Float) {
+        val max = cam.module.userZoomMax
+        val nz = if (!zoomAllowed()) 1f else z.coerceIn(1f, max)
+        if (abs(nz - cam.userZoom) < 0.005f && z >= 1f) { refreshZoom(); return }
+        cam.userZoom = nz
+        cam.refresh()
+        refreshZoom()
+    }
+
+    private fun zoomAllowed() = videoMode || fmt != Fmt.RAW
+
+    private fun refreshZoom() {
+        val z = cam.userZoom
+        zoomChip.text = if (z < 1.05f) "1×" else if (z < 9.95f) String.format(Locale.US, "%.1f×", z) else "${z.roundToInt()}×"
+        zoomChip.on = z > 1.05f
+        zoomChip.visibility = if (zoomAllowed() && cam.module.userZoomMax > 1.05f) View.VISIBLE else View.INVISIBLE
     }
 
     private fun setWb(w: Wb) { wb = w; cam.setWb(w.mode); if (::wbChip.isInitialized) refreshChips() }
@@ -545,7 +579,9 @@ class MainActivity : Activity() {
         refreshModules()
         afLocked = false; focusSeek.visibility = View.GONE; overlay.hideFocus()
         spotX = 0.5f; spotY = 0.5f; tapMeter = false
+        cam.userZoom = 1f
         openCamera()
+        refreshZoom()
     }
 
     private fun onModuleOpened(m: Module) {
@@ -855,6 +891,7 @@ class MainActivity : Activity() {
         (shutterBtn.background as GradientDrawable).setColor(if (on) 0xFFE53935.toInt() else Color.WHITE)
         refreshChips()
         shutterBtn.post { applyUiRotation() } // chips that just appeared need their size first
+        refreshZoom()
         openCamera()
     }
 

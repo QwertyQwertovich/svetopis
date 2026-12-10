@@ -53,6 +53,9 @@ class Module(
         .contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW)
     val aperture = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull() ?: 0f
     val zoom: Float get() = if (macro) 2f else 1f
+    val zoomMax: Float = (if (Build.VERSION.SDK_INT >= 30) chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper else null) ?: 1f
+    /** how far the user can pinch on top of the module's own crop */
+    val userZoomMax: Float get() = (zoomMax / zoom).coerceIn(1f, 8f)
 }
 
 data class Shot(val t: Double, val iso: Double)
@@ -90,6 +93,8 @@ class CameraController(private val ctx: Context) {
     var videoSize = Size(1920, 1080); private set
     var videoFps = 30; private set
     @Volatile var evComp = 0.0
+    /** pinch zoom on top of the module crop; JPG and video only (a DNG always holds the full sensor) */
+    @Volatile var userZoom = 1f
     private var recSurface: Surface? = null
     private var recorder: android.media.MediaRecorder? = null
     private var recPfd: android.os.ParcelFileDescriptor? = null
@@ -283,7 +288,7 @@ class CameraController(private val ctx: Context) {
         b.set(CaptureRequest.CONTROL_AF_MODE, af)
         if (afMode == CaptureRequest.CONTROL_AF_MODE_OFF) b.set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance)
         afRegion?.let { b.set(CaptureRequest.CONTROL_AF_REGIONS, it) }
-        if (Build.VERSION.SDK_INT >= 30) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, module.zoom)
+        if (Build.VERSION.SDK_INT >= 30) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, (module.zoom * userZoom).coerceIn(1f, max(1f, module.zoomMax)))
         val ois = module.chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
         if (ois != null && ois.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)

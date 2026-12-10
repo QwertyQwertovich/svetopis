@@ -462,6 +462,22 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
 
     fun setManual(x: Double) { auto = false; pos = indexOf(x).roundToInt().toFloat(); target = pos; invalidate() }
     fun setAuto() { if (hasAuto) { auto = true; invalidate() } }
+    /** device rotation in landscape: the texts turn upright, the ruler stays */
+    var uiRot = 0; set(v) { if (field != v) { field = v; invalidate() } }
+    private val land get() = uiRot == 90 || uiRot == 270
+
+    /** text turned by -uiRot around (cx, cy), shrunk to fit maxLen along its own baseline */
+    private fun drawUpright(c: Canvas, t: String, cx: Float, cy: Float, p: Paint, maxLen: Float) {
+        val oldSize = p.textSize; val oldAlign = p.textAlign
+        val w = p.measureText(t)
+        if (w > maxLen) p.textSize = oldSize * maxLen / w
+        p.textAlign = Paint.Align.CENTER
+        val fm = p.fontMetrics
+        c.save(); c.rotate(-uiRot.toFloat(), cx, cy)
+        c.drawText(t, cx, cy - (fm.ascent + fm.descent) / 2, p)
+        c.restore()
+        p.textSize = oldSize; p.textAlign = oldAlign
+    }
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
@@ -490,7 +506,10 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
             val major = isMajor(values[i])
             val th = if (major) h * 0.34f else h * 0.2f
             c.drawLine(x, h - th - context.dp(4f), x, h - context.dp(4f), if (major) tickMajor else tick)
-            if (major) c.drawText(format(values[i]), x, h * 0.4f, lbl)
+            if (major) {
+                if (land) drawUpright(c, format(values[i]), x, h * 0.3f, lbl, h * 0.48f)
+                else c.drawText(format(values[i]), x, h * 0.4f, lbl)
+            }
         }
         c.restore()
         // soft edges of the ruler
@@ -502,16 +521,24 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
         marker.color = accent
         c.drawLine(cx, context.dp(5f), cx, h - context.dp(3f), marker)
         // title + value
-        c.drawText(title, context.dp(12f), h * 0.36f, titleP)
         valueP.color = accent
-        c.drawText(format(values[pos.roundToInt().coerceIn(0, values.size - 1)]), context.dp(12f), h * 0.8f, valueP)
+        val vt = format(values[pos.roundToInt().coerceIn(0, values.size - 1)])
+        if (land) {
+            // two upright columns: small title, then the value
+            drawUpright(c, title, context.dp(18f), h / 2, titleP, h - context.dp(6f))
+            drawUpright(c, vt, context.dp(18f) + (leftW - context.dp(18f)) / 2, h / 2, valueP, h - context.dp(6f))
+        } else {
+            c.drawText(title, context.dp(12f), h * 0.36f, titleP)
+            c.drawText(vt, context.dp(12f), h * 0.8f, valueP)
+        }
         // badge
         val bl = rr + context.dp(8f); val bt = h * 0.22f; val bb = h * 0.78f
         val on = if (hasAuto) auto else abs(current) < 1e-6
         badgeBg.color = if (on) 0xFFFFC94A.toInt() else 0xFF2E2E2E.toInt()
         badgeTx.color = if (on) Color.BLACK else Color.WHITE
         c.drawRoundRect(bl, bt, w - context.dp(8f), bb, h, h, badgeBg)
-        c.drawText(badgeText, (bl + w - context.dp(8f)) / 2, (bt + bb) / 2 + context.dp(4f), badgeTx)
+        if (land) drawUpright(c, badgeText, (bl + w - context.dp(8f)) / 2, (bt + bb) / 2, badgeTx, bb - bt - context.dp(4f))
+        else c.drawText(badgeText, (bl + w - context.dp(8f)) / 2, (bt + bb) / 2 + context.dp(4f), badgeTx)
         if (again) postInvalidateOnAnimation()
     }
 
