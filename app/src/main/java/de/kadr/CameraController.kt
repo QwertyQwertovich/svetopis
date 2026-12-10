@@ -163,6 +163,11 @@ class CameraController(private val ctx: Context) {
             list += Module(id, if (front) ctx.getString(R.string.mod_front) else ctx.getString(R.string.mod_mm, eq), c, front, false, eq)
         }
         val back = list.filter { !it.front }.sortedBy { it.eqFocal }.toMutableList()
+        // real focal -> 35 mm figure of this phone's lenses, for DNGs opened in the gallery
+        runCatching {
+            ctx.getSharedPreferences("kadr", Context.MODE_PRIVATE).edit().putString("focalmap",
+                list.joinToString(",") { m -> "${m.chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 0f}:${m.eqFocal}" }).apply()
+        }
         // Macro: the ultrawide focuses closest; use it with a 2x crop
         val macroBase = back.filter { it.minFocus >= 10f }.maxByOrNull { it.minFocus }
         val result = ArrayList<Module>(back)
@@ -182,9 +187,13 @@ class CameraController(private val ctx: Context) {
             module = m
             val map = m.chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
             val wide = videoMode
-            val prev = map.getOutputSizes(SurfaceTexture::class.java)
-                .filter { (if (wide) abs(it.width * 9 - it.height * 16) < 16 else abs(it.width * 3 - it.height * 4) < 8) && it.width <= 1920 }
-                .maxByOrNull { it.width } ?: map.getOutputSizes(SurfaceTexture::class.java).first()
+            // closest aspect first (some phones have no exact 4:3 up to 1920), then the largest up to 1920
+            val want = if (wide) 16.0 / 9 else 4.0 / 3
+            val all = map.getOutputSizes(SurfaceTexture::class.java).toList()
+            fun err(s: Size) = abs(s.width.toDouble() / s.height - want)
+            val okSizes = all.filter { it.width <= 1920 }.ifEmpty { all }
+            val bestErr = okSizes.minOf { err(it) }
+            val prev = okSizes.filter { err(it) < bestErr + 0.01 }.maxByOrNull { it.width.toLong() * it.height } ?: all.first()
             previewSize = prev
             texture.setDefaultBufferSize(prev.width, prev.height)
             previewSurface = Surface(texture)
@@ -448,7 +457,7 @@ class CameraController(private val ctx: Context) {
 
     // ---------------- capture ----------------
 
-    private data class Tag(val base: String, val raw: Boolean, val jpeg: Boolean, val exifOrientation: Int, val first: Boolean, val loc: android.location.Location?, val heading: Double = Double.NaN, val headingTrue: Boolean = false)
+    private data class Tag(val base: String, val raw: Boolean, val jpeg: Boolean, val exifOrientation: Int, val first: Boolean, val loc: android.location.Location?, val heading: Double = Double.NaN, val headingTrue: Boolean = false, val eq: Int = 0)
     private class Pending(val tag: Tag) { var result: TotalCaptureResult? = null; var rawDone = false; var jpegDone = false; @Volatile var thumb: android.graphics.Bitmap? = null }
 
     private fun finish(ts: Long, p: Pending) {
@@ -478,7 +487,7 @@ class CameraController(private val ctx: Context) {
             270 -> ExifInterface.ORIENTATION_ROTATE_270
             else -> ExifInterface.ORIENTATION_NORMAL
         }
-        return Tag(base, wantRaw, wantJpeg, exif, first, location, heading, headingTrue)
+        return Tag(base, wantRaw, wantJpeg, exif, first, location, heading, headingTrue, (module.eqFocal * userZoom.toDouble()).roundToIntSafe())
     }
 
     private fun rotation(deviceRot: Int) =
@@ -600,8 +609,10 @@ class CameraController(private val ctx: Context) {
                 val reencoded = data !== bytes
                 val uri = write("$base.jpg", "image/jpeg") { it.write(data) }
                 val hd = p?.tag?.heading ?: Double.NaN
-                if (uri != null && (reencoded || who != null || !hd.isNaN())) runCatching {
+                if (uri != null) runCatching {
                     val extra = HashMap<String, String>()
+                    // same 35 mm figure as the lens button (the HAL rounds its own differently)
+                    p?.tag?.eq?.takeIf { it > 0 }?.let { extra[ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM] = it.toString() }
                     if (!hd.isNaN()) {
                         extra[ExifInterface.TAG_GPS_IMG_DIRECTION] = "${(((hd % 360) + 360) % 360 * 100).toInt()}/100"
                         extra[ExifInterface.TAG_GPS_IMG_DIRECTION_REF] = if (p?.tag?.headingTrue == true) "T" else "M"

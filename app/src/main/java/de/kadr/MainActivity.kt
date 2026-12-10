@@ -157,7 +157,7 @@ class MainActivity : Activity() {
         cam.videoQuality = settings.videoQuality
         cam.videoStab = prefs.getBoolean("stab", true)
         startLocation()
-        buildProfileRow(); applyProfile(false)
+        buildProfileRow(); applyProfile(false); restoreShooting()
         loadLastThumb()
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let {
@@ -173,6 +173,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        saveShooting()
         sensors.unregisterListener(gravity)
         sensors.unregisterListener(compass)
         stopLocation()
@@ -559,6 +560,37 @@ class MainActivity : Activity() {
             }))
     }
 
+    /** what the profile set and the user then changed; kept across restarts while the profile stays the same */
+    private fun profSig() = prof.let { "$profIdx|${it.displayName(this)}|${it.points}|${it.ev}|${it.metering}|${it.wb}" }
+
+    private fun saveShooting() {
+        if (!::readout.isInitialized) return
+        prefs.edit()
+            .putString("st_sig", profSig())
+            .putFloat("st_ev", ev.toFloat())
+            .putFloat("st_t", (manualT ?: -1.0).toFloat())
+            .putFloat("st_iso", (manualIso ?: -1.0).toFloat())
+            .putString("st_meter", metering.name)
+            .putString("st_wb", wb.name)
+            .putInt("st_k", cam.wbKelvin ?: -1)
+            .putInt("st_timer", timer)
+            .putFloat("st_zoom", cam.userZoom)
+            .apply()
+    }
+
+    private fun restoreShooting() {
+        if (!::readout.isInitialized || prefs.getString("st_sig", null) != profSig()) return
+        ev = prefs.getFloat("st_ev", 0f).toDouble(); cam.evComp = ev; evDial.setManual(ev)
+        metering = runCatching { Metering.valueOf(prefs.getString("st_meter", "")!!) }.getOrDefault(metering)
+        runCatching { Wb.valueOf(prefs.getString("st_wb", "")!!) }.getOrNull()?.let { setWb(it) }
+        prefs.getInt("st_k", -1).takeIf { it > 0 }?.let { k -> cam.setKelvin(k); wbDial.setManual(k.toDouble()) }
+        timer = prefs.getInt("st_timer", 0)
+        manualT = prefs.getFloat("st_t", -1f).takeIf { it > 0 }?.toDouble()
+        manualIso = prefs.getFloat("st_iso", -1f).takeIf { it > 0 }?.toDouble()
+        refreshDials(); refreshChips(); recompute()
+        setZoom(prefs.getFloat("st_zoom", 1f))
+    }
+
     private fun applyProfile(fromTap: Boolean) {
         if (!::readout.isInitialized) return
         val p = prof
@@ -647,7 +679,20 @@ class MainActivity : Activity() {
         refreshZoom()
     }
 
+    /** keeps the preview's proportions when the stream is not exactly the shape of the view (crops instead of stretching) */
+    private fun fitPreview() {
+        val ps = cam.previewSize ?: return
+        val vw = texture.width.toFloat(); val vh = texture.height.toFloat()
+        if (vw <= 0 || vh <= 0) { texture.post { fitPreview() }; return }
+        val buf = min(ps.width, ps.height).toFloat() / max(ps.width, ps.height) // portrait width / height
+        val view = vw / vh
+        val mx = android.graphics.Matrix()
+        if (buf > view) mx.setScale(buf / view, 1f, vw / 2, vh / 2) else mx.setScale(1f, view / buf, vw / 2, vh / 2)
+        texture.setTransform(mx)
+    }
+
     private fun onModuleOpened(m: Module) {
+        fitPreview()
         refreshDials(); refreshChips()
         if (!videoMode && fmt != Fmt.JPEG && !cam.rawAvailable) Toast.makeText(this, getString(R.string.raw_unavailable), Toast.LENGTH_SHORT).show()
         cam.setPreviewExposure(shot)

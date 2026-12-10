@@ -454,7 +454,7 @@ class GalleryActivity : Activity() {
         }
     }
 
-    private fun eqFocal(f: Double) = PhotoIO.eqFocal(f)
+    private fun eqFocal(f: Double) = PhotoIO.eqFocal(this, f)
 
     private fun cell(value: String, label: String) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL

@@ -15,7 +15,15 @@ import kotlin.math.roundToInt
 
 /** Shared helpers for decoding photos and saving developed / edited JPEGs next to the originals. */
 object PhotoIO {
-    /** DNGs carry only the real focal length; map this phone's lenses to 35 mm equivalents */
+    /** DNGs carry only the real focal length; map it with the lens table the camera saved */
+    fun eqFocal(ctx: Context, f: Double): Int {
+        if (f <= 0) return 0
+        val map = ctx.getSharedPreferences("kadr", Context.MODE_PRIVATE).getString("focalmap", null)
+        map?.split(',')?.mapNotNull { e -> e.split(':').takeIf { it.size == 2 }?.let { (a, b) -> a.toDoubleOrNull()?.let { it to b.toInt() } } }
+            ?.minByOrNull { abs(it.first - f) }?.takeIf { abs(it.first - f) < 0.15 }?.let { return it.second }
+        return eqFocal(f)
+    }
+
     fun eqFocal(f: Double): Int = when {
         f <= 0 -> 0
         abs(f - 1.83) < 0.2 -> 18
@@ -54,9 +62,9 @@ object PhotoIO {
             if (d.iso > 0) extra[ExifInterface.TAG_ISO_SPEED_RATINGS] = d.iso.toString()
             if (d.focal > 0) {
                 extra[ExifInterface.TAG_FOCAL_LENGTH] = "${(d.focal * 1000).roundToInt()}/1000"
-                extra[ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM] = eqFocal(d.focal).toString()
+                extra[ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM] = eqFocal(ctx, d.focal).toString()
             }
-            extra[ExifInterface.TAG_MAKE] = "nubia"; extra[ExifInterface.TAG_MODEL] = "NX725J"
+            extra[ExifInterface.TAG_MAKE] = android.os.Build.MANUFACTURER; extra[ExifInterface.TAG_MODEL] = android.os.Build.MODEL
         }
         if (ex.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) == null) {
             val stamp = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(date))
