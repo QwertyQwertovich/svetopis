@@ -49,7 +49,7 @@ class MainActivity : Activity() {
     private lateinit var vqChip: Chip; private lateinit var stabChip: Chip; private lateinit var micChip: Chip
     private var zoomFromDial = false
     private lateinit var zoomHome: LinearLayout
-    private lateinit var profileRow: LinearLayout
+    private lateinit var profChip: Chip
     private val fmtChips = HashMap<Fmt, Chip>()
     private lateinit var gridChip: Chip; private lateinit var histChip: Chip; private lateinit var levelChip: Chip
     private lateinit var bktChip: Chip; private lateinit var snapChip: Chip; private lateinit var modeChip: Chip
@@ -57,7 +57,6 @@ class MainActivity : Activity() {
     private lateinit var segFmt: View
     private lateinit var dialBox: LinearLayout
     private var videoMode = false
-    private lateinit var profLine: LinearLayout
     private lateinit var sideReadout: TextView
     private lateinit var previewBox: FrameLayout
     private val rotating = ArrayList<View>()
@@ -224,7 +223,7 @@ class MainActivity : Activity() {
     private fun applyUiRotation() {
         val target = -deviceRot.toFloat()
         uiRot = deviceRot
-        val all = rotating + (0 until profileRow.childCount).map { profileRow.getChildAt(it) }
+        val all = rotating
         for (v in all) {
             // only square-ish views turn; text chips would be clipped
             val w = v.width; val h = v.height
@@ -326,10 +325,10 @@ class MainActivity : Activity() {
             setPadding(0, dpi(2f), 0, dpi(4f))
         }
         bottomOverlay.addView(readout)
-        moduleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(8f)) }
+        moduleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         cam.modules.forEachIndexed { i, m ->
-            val c = Chip(this, m.label).apply { setOnClickListener { switchModule(i) }; textSize = 13f; bgAlpha = 210 }
-            moduleRow.addView(c, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(3f); rightMargin = dpi(3f) })
+            val c = Chip(this, m.label).apply { setOnClickListener { switchModule(i) }; textSize = 13f }
+            moduleRow.addView(c, LinearLayout.LayoutParams(-2, dpi(36f)).apply { leftMargin = dpi(3f); rightMargin = dpi(3f) })
         }
         wbDial = DialView(this, getString(R.string.dial_wb), true).apply {
             format = { "${it.toInt()}K" }
@@ -351,7 +350,6 @@ class MainActivity : Activity() {
         }
         bottomOverlay.addView(zoomDial, LinearLayout.LayoutParams(-1, dpi(40f)).apply { bottomMargin = dpi(6f) })
         zoomHome = bottomOverlay
-        bottomOverlay.addView(moduleRow)
         pv.addView(bottomOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
         val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
@@ -397,6 +395,11 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("stab", !prefs.getBoolean("stab", true)).apply()
             cam.videoStab = prefs.getBoolean("stab", true); cam.refresh(); refreshChips()
         } }
+        profChip = Chip(this, "").apply {
+            setOnClickListener { nextProfile() }
+            longPress = true
+            setOnLongClickListener { profileMenu(); true }
+        }
         micChip = Chip(this, getString(R.string.mic_short)).apply { setOnClickListener {
             if (cam.recording) return@setOnClickListener
             prefs.edit().putBoolean("mic", !prefs.getBoolean("mic", true)).apply(); refreshChips()
@@ -406,14 +409,15 @@ class MainActivity : Activity() {
             longPress = true
             setOnLongClickListener { askTimer(); true }
         }
-        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, vqChip, stabChip, micChip, snapChip)) {
+        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, profChip, vqChip, stabChip, micChip, snapChip)) {
             // small squares: they turn with the phone like the other round buttons
             c.bgAlpha = 180; c.maxLines = 2
             c.setPadding(dpi(3f), dpi(3f), dpi(3f), dpi(3f))
-            c.setAutoSizeTextTypeUniformWithConfiguration(7, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-            side.addView(c, LinearLayout.LayoutParams(dpi(46f), dpi(46f)).apply { bottomMargin = dpi(6f) })
+            c.setAutoSizeTextTypeUniformWithConfiguration(6, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            side.addView(c, LinearLayout.LayoutParams(dpi(40f), dpi(40f)).apply { bottomMargin = dpi(5f) })
         }
         snapChip.setAutoSizeTextTypeUniformWithConfiguration(14, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, profChip, stabChip, micChip, snapChip)) c.maxLines = 1 // no word splitting
         pv.addView(side, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = dpi(62f); rightMargin = dpi(8f) })
 
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -464,15 +468,7 @@ class MainActivity : Activity() {
         }
         ctl.addView(dialBox)
 
-        profLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(8f), 0, 0, 0) }
-        val add = Chip(this, getString(R.string.add_profile)).apply { textSize = 13f; on = false; setOnClickListener { editProfile(-1) } }
-        add.accent = 0xFF5CE07A.toInt()
-        profLine.addView(add, LinearLayout.LayoutParams(-2, dpi(36f)).apply { rightMargin = dpi(6f) })
-        val ps = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        profileRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dpi(8f), 0, dpi(8f), 0) }
-        ps.addView(profileRow)
-        profLine.addView(ps, LinearLayout.LayoutParams(0, -2, 1f))
-        ctl.addView(profLine, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(8f) })
+        ctl.addView(moduleRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(8f) })
 
         val bottom = FrameLayout(this)
         thumb = ImageView(this).apply {
@@ -508,24 +504,38 @@ class MainActivity : Activity() {
         refreshModules()
         buildProfileRow()
         rotating.clear()
-        rotating += fmtChips.values; rotating += listOf(gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, vqChip, stabChip, micChip, snapChip, thumb, modeChip, edit, hist, countdown)
+        rotating += fmtChips.values; rotating += listOf(gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, profChip, vqChip, stabChip, micChip, snapChip, thumb, modeChip, edit, hist, countdown)
         for (i in 0 until moduleRow.childCount) rotating += moduleRow.getChildAt(i)
     }
 
     private fun buildProfileRow() {
-        if (!::profileRow.isInitialized) return
-        profileRow.removeAllViews()
-        profiles.forEachIndexed { i, p ->
-            if (!p.visible) return@forEachIndexed
-            val c = Chip(this, p.displayName(this)).apply {
-                on = i == profIdx
-                longPress = true
-                rotation = -uiRot.toFloat()
-                setOnClickListener { profIdx = i; store.selected = i; buildProfileRow(); applyProfile(true) }
-                setOnLongClickListener { editProfile(i); true }
-            }
-            profileRow.addView(c, LinearLayout.LayoutParams(-2, dpi(36f)).apply { rightMargin = dpi(6f) })
-        }
+        if (!::profChip.isInitialized) return
+        profChip.text = prof.displayName(this)
+    }
+
+    private fun selectProfile(i: Int) { profIdx = i; store.selected = i; buildProfileRow(); applyProfile(true) }
+
+    /** tap: next shown profile */
+    private fun nextProfile() {
+        val shown = profiles.indices.filter { profiles[it].visible }
+        if (shown.isEmpty()) return
+        selectProfile(shown[(shown.indexOf(profIdx) + 1) % shown.size])
+    }
+
+    /** long press: pick, edit or add a profile */
+    private fun profileMenu() {
+        val shown = profiles.indices.filter { profiles[it].visible }
+        val items = shown.map { (if (it == profIdx) "● " else "○ ") + profiles[it].displayName(this) } +
+            listOf("✎ " + getString(R.string.edit) + ": " + prof.displayName(this), getString(R.string.add_profile))
+        android.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.s_profiles))
+            .setItems(items.toTypedArray()) { _, w ->
+                when {
+                    w < shown.size -> selectProfile(shown[w])
+                    w == shown.size -> editProfile(profIdx)
+                    else -> editProfile(-1)
+                }
+            }.show()
     }
 
     private fun editProfile(i: Int) {
@@ -592,7 +602,7 @@ class MainActivity : Activity() {
         stabChip.on = prefs.getBoolean("stab", true)
         micChip.on = prefs.getBoolean("mic", true)
         meterChip.visibility = if (videoMode) View.GONE else View.VISIBLE
-        if (::profLine.isInitialized) profLine.visibility = if (videoMode) View.INVISIBLE else View.VISIBLE
+        profChip.visibility = if (videoMode) View.GONE else View.VISIBLE
         modeChip.text = if (videoMode) "📷" else "🎬"
         timerChip.text = if (timer == 0) getString(R.string.timer_off) else getString(R.string.timer_s, timer)
         afChip.text = when {
@@ -923,7 +933,7 @@ class MainActivity : Activity() {
         // video has free room under the EV dial; in photo mode the zoom ruler sits on the preview
         (zoomDial.parent as? ViewGroup)?.removeView(zoomDial)
         if (on) { zoomDial.translucent = false; dialBox.addView(zoomDial, LinearLayout.LayoutParams(-1, dpi(44f)).apply { topMargin = dpi(2f) }) }
-        else { zoomDial.translucent = true; zoomHome.addView(zoomDial, zoomHome.indexOfChild(moduleRow), LinearLayout.LayoutParams(-1, dpi(40f)).apply { bottomMargin = dpi(6f) }) }
+        else { zoomDial.translucent = true; zoomHome.addView(zoomDial, LinearLayout.LayoutParams(-1, dpi(40f)).apply { bottomMargin = dpi(6f) }) }
         sDial.visibility = if (on) View.GONE else View.VISIBLE
         isoDial.visibility = if (on) View.GONE else View.VISIBLE
         val pv = texture.parent as FrameLayout
