@@ -213,4 +213,7 @@
     <string name="ed_straighten">Нахил (або поверни двома пальцями)</string>
     <string name="lp_hint">Кнопки з кутиком ◢ роблять більше при довгому натисканні</string>
     <string name="g_select_hint">Довге натискання на фото — вибір кількох</string>
+    <string name="dial_zoom">ЗУМ</string>
+    <string name="stab_short">Стаб</string>
+    <string name="mic_short">Звук</string>
 </resources>

@@ -56,6 +56,7 @@ class Module(
     val zoomMax: Float = (if (Build.VERSION.SDK_INT >= 30) chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper else null) ?: 1f
     /** how far the user can pinch on top of the module's own crop */
     val userZoomMax: Float get() = (zoomMax / zoom).coerceIn(1f, 8f)
+    val has60: Boolean = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.any { it.lower <= 60 && it.upper >= 60 } == true
 }
 
 data class Shot(val t: Double, val iso: Double)
@@ -95,6 +96,7 @@ class CameraController(private val ctx: Context) {
     @Volatile var evComp = 0.0
     /** pinch zoom on top of the module crop; JPG and video only (a DNG always holds the full sensor) */
     @Volatile var userZoom = 1f
+    @Volatile var videoStab = true
     private var recSurface: Surface? = null
     private var recorder: android.media.MediaRecorder? = null
     private var recPfd: android.os.ParcelFileDescriptor? = null
@@ -268,7 +270,7 @@ class CameraController(private val ctx: Context) {
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, c)
             b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(videoFps, videoFps))
             val vs = module.chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
-            if (vs != null && vs.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON))
+            if (videoStab && vs != null && vs.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON))
                 b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
         } else {
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)

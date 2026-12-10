@@ -213,4 +213,7 @@
     <string name="ed_straighten">拉直（或双指旋转）</string>
     <string name="lp_hint">带角标 ◢ 的按钮长按有更多功能</string>
     <string name="g_select_hint">长按照片可多选</string>
+    <string name="dial_zoom">变焦</string>
+    <string name="stab_short">防抖</string>
+    <string name="mic_short">麦克风</string>
 </resources>

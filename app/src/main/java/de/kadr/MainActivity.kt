@@ -45,7 +45,10 @@ class MainActivity : Activity() {
     private lateinit var thumb: ImageView
     private lateinit var shutterBtn: View
     private lateinit var moduleRow: LinearLayout
-    private lateinit var zoomChip: Chip
+    private lateinit var zoomDial: DialView
+    private lateinit var vqChip: Chip; private lateinit var stabChip: Chip; private lateinit var micChip: Chip
+    private var zoomFromDial = false
+    private lateinit var zoomHome: LinearLayout
     private lateinit var profileRow: LinearLayout
     private val fmtChips = HashMap<Fmt, Chip>()
     private lateinit var gridChip: Chip; private lateinit var histChip: Chip; private lateinit var levelChip: Chip
@@ -153,6 +156,7 @@ class MainActivity : Activity() {
         cam.artist = settings.author.takeIf { it.isNotBlank() }
         cam.watermark = settings.watermark
         cam.videoQuality = settings.videoQuality
+        cam.videoStab = prefs.getBoolean("stab", true)
         startLocation()
         buildProfileRow(); applyProfile(false)
         loadLastThumb()
@@ -240,7 +244,7 @@ class MainActivity : Activity() {
             sideReadout.translationX = if (deviceRot == 90) off else -off
         }
         overlay.uiRotation = deviceRot
-        for (d in listOf(sDial, isoDial, evDial, wbDial)) d.uiRot = deviceRot
+        for (d in listOf(sDial, isoDial, evDial, wbDial, zoomDial)) d.uiRot = deviceRot
     }
 
     // ------------------------------------------------------------------ UI
@@ -337,11 +341,16 @@ class MainActivity : Activity() {
             alpha = 0.92f
         }
         bottomOverlay.addView(wbDial, LinearLayout.LayoutParams(-1, dpi(46f)).apply { bottomMargin = dpi(6f) })
-        zoomChip = Chip(this, "1×").apply {
-            textSize = 13f; bgAlpha = 170; setPadding(0, 0, 0, 0); typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setOnClickListener { setZoom(if (cam.userZoom > 1.05f) 1f else 2f) }
+        zoomDial = DialView(this, getString(R.string.dial_zoom), false).apply {
+            translucent = true
+            badgeText = "1×"
+            format = { z -> if (z < 9.95) String.format(Locale.US, "%.1f×", z) else "${z.roundToInt()}×" }
+            isMajor = { z -> abs(log2(z) - log2(z).roundToInt()) < 0.02 }
+            onManual = { v -> zoomFromDial = true; setZoom(v.toFloat()); zoomFromDial = false }
+            onAuto = { setZoom(1f) }
         }
-        bottomOverlay.addView(zoomChip, LinearLayout.LayoutParams(dpi(42f), dpi(42f)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dpi(6f) })
+        bottomOverlay.addView(zoomDial, LinearLayout.LayoutParams(-1, dpi(40f)).apply { bottomMargin = dpi(6f) })
+        zoomHome = bottomOverlay
         bottomOverlay.addView(moduleRow)
         pv.addView(bottomOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -374,17 +383,37 @@ class MainActivity : Activity() {
             longPress = true
             setOnLongClickListener { askBracket(); true }
         }
-        snapChip = Chip(this, getString(R.string.snap_photo)).apply { setOnClickListener { cam.snapshot(deviceRot) } }
+        snapChip = Chip(this, "📷").apply { setOnClickListener { cam.snapshot(deviceRot) } }
+        vqChip = Chip(this, "").apply { setOnClickListener {
+            if (cam.recording) return@setOnClickListener
+            var q = (settings.videoQuality + 1) % 3
+            if (q == 1 && !cam.module.has60) q = 2 // 60 fps is not offered to apps on every lens
+            settings.videoQuality = q
+            cam.videoQuality = settings.videoQuality
+            refreshChips(); openCamera()
+        } }
+        stabChip = Chip(this, getString(R.string.stab_short)).apply { setOnClickListener {
+            if (cam.recording) return@setOnClickListener
+            prefs.edit().putBoolean("stab", !prefs.getBoolean("stab", true)).apply()
+            cam.videoStab = prefs.getBoolean("stab", true); cam.refresh(); refreshChips()
+        } }
+        micChip = Chip(this, getString(R.string.mic_short)).apply { setOnClickListener {
+            if (cam.recording) return@setOnClickListener
+            prefs.edit().putBoolean("mic", !prefs.getBoolean("mic", true)).apply(); refreshChips()
+        } }
         timerChip = Chip(this, "").apply {
             setOnClickListener { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 }; refreshChips() }
             longPress = true
             setOnLongClickListener { askTimer(); true }
         }
-        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, snapChip)) {
-            c.textSize = 11.5f; c.bgAlpha = 190; c.maxLines = 1
-            c.setPadding(dpi(4f), 0, dpi(4f), 0)
-            side.addView(c, LinearLayout.LayoutParams(dpi(76f), dpi(30f)).apply { bottomMargin = dpi(5f) })
+        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, vqChip, stabChip, micChip, snapChip)) {
+            // small squares: they turn with the phone like the other round buttons
+            c.bgAlpha = 180; c.maxLines = 2
+            c.setPadding(dpi(3f), dpi(3f), dpi(3f), dpi(3f))
+            c.setAutoSizeTextTypeUniformWithConfiguration(7, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            side.addView(c, LinearLayout.LayoutParams(dpi(46f), dpi(46f)).apply { bottomMargin = dpi(6f) })
         }
+        snapChip.setAutoSizeTextTypeUniformWithConfiguration(14, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         pv.addView(side, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = dpi(62f); rightMargin = dpi(8f) })
 
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
@@ -479,7 +508,7 @@ class MainActivity : Activity() {
         refreshModules()
         buildProfileRow()
         rotating.clear()
-        rotating += fmtChips.values; rotating += listOf(zoomChip, gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, snapChip, thumb, modeChip, edit, hist, countdown)
+        rotating += fmtChips.values; rotating += listOf(gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, vqChip, stabChip, micChip, snapChip, thumb, modeChip, edit, hist, countdown)
         for (i in 0 until moduleRow.childCount) rotating += moduleRow.getChildAt(i)
     }
 
@@ -522,26 +551,30 @@ class MainActivity : Activity() {
         fmt = f
         fmtChips.forEach { (k, c) -> c.on = k == f }
         if (save) prefs.edit().putString("fmt", f.name).apply()
-        if (::zoomChip.isInitialized) { if (f == Fmt.RAW) setZoom(1f) else refreshZoom() }
+        if (::zoomDial.isInitialized) { if (f == Fmt.RAW) setZoom(1f) else refreshZoom() }
     }
 
     /** digital zoom: crops JPG and video; a DNG always keeps the whole sensor, so plain RAW has none */
     private fun setZoom(z: Float) {
         val max = cam.module.userZoomMax
         val nz = if (!zoomAllowed()) 1f else z.coerceIn(1f, max)
-        if (abs(nz - cam.userZoom) < 0.005f && z >= 1f) { refreshZoom(); return }
-        cam.userZoom = nz
-        cam.refresh()
+        if (abs(nz - cam.userZoom) >= 0.005f) { cam.userZoom = nz; cam.refresh() }
+        if (!zoomFromDial) zoomDial.setManual(nz.toDouble())
         refreshZoom()
     }
+
+    private var zoomValuesFor: Module? = null
 
     private fun zoomAllowed() = videoMode || fmt != Fmt.RAW
 
     private fun refreshZoom() {
-        val z = cam.userZoom
-        zoomChip.text = if (z < 1.05f) "1×" else if (z < 9.95f) String.format(Locale.US, "%.1f×", z) else "${z.roundToInt()}×"
-        zoomChip.on = z > 1.05f
-        zoomChip.visibility = if (zoomAllowed() && cam.module.userZoomMax > 1.05f) View.VISIBLE else View.INVISIBLE
+        val m = cam.module
+        if (zoomValuesFor !== m) {
+            zoomValuesFor = m
+            val n = (6 * log2(m.userZoomMax.toDouble())).roundToInt().coerceAtLeast(1)
+            zoomDial.setValues(DoubleArray(n + 1) { 2.0.pow(it / 6.0) }, cam.userZoom.toDouble())
+        }
+        zoomDial.visibility = if (zoomAllowed() && m.userZoomMax > 1.05f) View.VISIBLE else View.INVISIBLE
     }
 
     private fun setWb(w: Wb) { wb = w; cam.setWb(w.mode); if (::wbChip.isInitialized) refreshChips() }
@@ -554,6 +587,10 @@ class MainActivity : Activity() {
         bktChip.on = bkt
         bktChip.visibility = if (videoMode) View.GONE else View.VISIBLE
         snapChip.visibility = if (videoMode) View.VISIBLE else View.GONE
+        for (c in listOf(vqChip, stabChip, micChip)) c.visibility = snapChip.visibility
+        vqChip.text = when (settings.videoQuality) { 0 -> "4K\n30"; 1 -> if (cam.module.has60) "1080\n60" else "1080\n30"; else -> "1080\n30" }
+        stabChip.on = prefs.getBoolean("stab", true)
+        micChip.on = prefs.getBoolean("mic", true)
         meterChip.visibility = if (videoMode) View.GONE else View.VISIBLE
         if (::profLine.isInitialized) profLine.visibility = if (videoMode) View.INVISIBLE else View.VISIBLE
         modeChip.text = if (videoMode) "📷" else "🎬"
@@ -883,6 +920,10 @@ class MainActivity : Activity() {
         cam.videoQuality = settings.videoQuality
         cam.evComp = ev
         segFmt.visibility = if (on) View.INVISIBLE else View.VISIBLE
+        // video has free room under the EV dial; in photo mode the zoom ruler sits on the preview
+        (zoomDial.parent as? ViewGroup)?.removeView(zoomDial)
+        if (on) { zoomDial.translucent = false; dialBox.addView(zoomDial, LinearLayout.LayoutParams(-1, dpi(44f)).apply { topMargin = dpi(2f) }) }
+        else { zoomDial.translucent = true; zoomHome.addView(zoomDial, zoomHome.indexOfChild(moduleRow), LinearLayout.LayoutParams(-1, dpi(40f)).apply { bottomMargin = dpi(6f) }) }
         sDial.visibility = if (on) View.GONE else View.VISIBLE
         isoDial.visibility = if (on) View.GONE else View.VISIBLE
         val pv = texture.parent as FrameLayout
@@ -904,7 +945,7 @@ class MainActivity : Activity() {
             shutterBtn.background.let { (it as GradientDrawable).shape = GradientDrawable.OVAL }
             ui.postDelayed({ updateReadout() }, 300)
         } else {
-            val audio = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val audio = prefs.getBoolean("mic", true) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             cam.startRecording(deviceRot, audio, settings.author.takeIf { it.isNotBlank() })
             recStart = System.currentTimeMillis()
             (shutterBtn.background as GradientDrawable).apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(14f) }

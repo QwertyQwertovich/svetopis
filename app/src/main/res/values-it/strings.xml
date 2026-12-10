@@ -213,4 +213,7 @@
     <string name="ed_straighten">Raddrizza (o ruota con due dita)</string>
     <string name="lp_hint">I pulsanti con l\'angolo ◢ fanno di più con una pressione lunga</string>
     <string name="g_select_hint">Tieni premuta una foto per selezionarne più di una</string>
+    <string name="dial_zoom">ZOOM</string>
+    <string name="stab_short">Stab</string>
+    <string name="mic_short">Micro</string>
 </resources>

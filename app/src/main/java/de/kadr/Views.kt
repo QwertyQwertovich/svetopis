@@ -429,6 +429,8 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
     private val badgeTx = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(11.5f); textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
     private val bg = Paint().apply { color = 0xFF141414.toInt() }
     private val fadeL = Paint(); private val fadeR = Paint()
+    /** see-through version for use on top of the preview */
+    var translucent = false; set(v) { field = v; bg.color = if (v) 0x80000000.toInt() else 0xFF141414.toInt(); invalidate() }
 
     fun setValues(v: DoubleArray, keep: Double?) {
         values = v
@@ -516,7 +518,7 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
         val fw = context.dp(28f)
         fadeL.shader = LinearGradient(rl, 0f, rl + fw, 0f, 0xFF141414.toInt(), 0x00141414, Shader.TileMode.CLAMP)
         fadeR.shader = LinearGradient(rr - fw, 0f, rr, 0f, 0x00141414, 0xFF141414.toInt(), Shader.TileMode.CLAMP)
-        c.drawRect(rl, 0f, rl + fw, h, fadeL); c.drawRect(rr - fw, 0f, rr, h, fadeR)
+        if (!translucent) { c.drawRect(rl, 0f, rl + fw, h, fadeL); c.drawRect(rr - fw, 0f, rr, h, fadeR) }
         val accent = if (auto) Color.WHITE else 0xFFFFC94A.toInt()
         marker.color = accent
         c.drawLine(cx, context.dp(5f), cx, h - context.dp(3f), marker)

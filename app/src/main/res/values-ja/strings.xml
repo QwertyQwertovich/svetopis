@@ -213,4 +213,7 @@
     <string name="ed_straighten">傾き補正（2本指でも回転）</string>
     <string name="lp_hint">角マーク ◢ のボタンは長押しで追加機能があります</string>
     <string name="g_select_hint">写真を長押しで複数選択</string>
+    <string name="dial_zoom">ズーム</string>
+    <string name="stab_short">手ブレ</string>
+    <string name="mic_short">マイク</string>
 </resources>

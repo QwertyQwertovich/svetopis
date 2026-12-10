@@ -213,4 +213,7 @@
     <string name="ed_straighten">Düzelt (veya iki parmakla döndür)</string>
     <string name="lp_hint">Köşe işaretli ◢ düğmeler uzun basınca daha fazlasını yapar</string>
     <string name="g_select_hint">Birden fazla seçmek için fotoğrafa uzun bas</string>
+    <string name="dial_zoom">YAKINLAŞTIRMA</string>
+    <string name="stab_short">Sabit</string>
+    <string name="mic_short">Mik.</string>
 </resources>

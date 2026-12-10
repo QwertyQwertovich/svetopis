@@ -213,4 +213,7 @@
     <string name="ed_straighten">Наклон (или поверни двумя пальцами)</string>
     <string name="lp_hint">Кнопки с уголком ◢ делают больше при долгом нажатии</string>
     <string name="g_select_hint">Долгое нажатие на фото — выбор нескольких</string>
+    <string name="dial_zoom">ЗУМ</string>
+    <string name="stab_short">Стаб</string>
+    <string name="mic_short">Звук</string>
 </resources>
