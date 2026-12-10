@@ -223,4 +223,7 @@
     <string name="stack_hold">Ruhig halten: %1$d Bilder</string>
     <string name="stack_done">Stack: %1$d von %2$d Bildern vereint</string>
     <string name="stack_hint">Experimentell. Ist die Belichtungszeit länger als aus der Hand sicher, werden mehrere kurze RAW-Bilder aufgenommen, ausgerichtet und zu einem DNG (und JPG) vereint. Halte das Telefon möglichst ruhig.</string>
+    <string name="stack_frames">Bilder</string>
+    <string name="stack_frame_t">Belichtung pro Bild</string>
+    <string name="stack_manual_hint">Ist ein Wert gesetzt, wird die Serie bei jeder Belichtungszeit aufgenommen; die Helligkeit halten ISO und BaselineExposure.</string>
 </resources>

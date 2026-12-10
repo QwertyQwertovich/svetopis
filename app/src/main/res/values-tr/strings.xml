@@ -223,4 +223,7 @@
     <string name="stack_hold">Sabit tut: %1$d kare</string>
     <string name="stack_done">Yığın: %2$d karenin %1$d tanesi birleşti</string>
     <string name="stack_hint">Deneysel. Enstantane elde güvenli olandan uzunsa birkaç kısa RAW kare çekilir, hizalanır ve tek bir DNG (ve JPG) olarak birleştirilir. Telefonu olabildiğince sabit tut.</string>
+    <string name="stack_frames">Kare</string>
+    <string name="stack_frame_t">Kare başına enstantane</string>
+    <string name="stack_manual_hint">Bir değer ayarlanınca seri her enstantanede çekilir; parlaklık ISO ve BaselineExposure ile korunur.</string>
 </resources>

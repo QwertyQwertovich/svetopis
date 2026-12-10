@@ -223,4 +223,7 @@
     <string name="stack_hold">Fique parado: %1$d quadros</string>
     <string name="stack_done">Pilha: %1$d de %2$d quadros unidos</string>
     <string name="stack_hint">Experimental. Se a exposição for mais longa do que é seguro à mão, são feitos vários quadros RAW curtos, alinhados e unidos num DNG (e JPG). Mantenha o telefone o mais parado possível.</string>
+    <string name="stack_frames">Quadros</string>
+    <string name="stack_frame_t">Exposição por quadro</string>
+    <string name="stack_manual_hint">Com um valor definido, a série é feita com qualquer exposição; o brilho é mantido por ISO e BaselineExposure.</string>
 </resources>

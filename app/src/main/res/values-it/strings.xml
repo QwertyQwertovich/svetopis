@@ -223,4 +223,7 @@
     <string name="stack_hold">Fermo: %1$d fotogrammi</string>
     <string name="stack_done">Stack: %1$d di %2$d fotogrammi uniti</string>
     <string name="stack_hint">Sperimentale. Se il tempo è più lungo di quello sicuro a mano libera, vengono scattati più fotogrammi RAW brevi, allineati e uniti in un DNG (e JPG). Tieni il telefono il più fermo possibile.</string>
+    <string name="stack_frames">Fotogrammi</string>
+    <string name="stack_frame_t">Tempo per fotogramma</string>
+    <string name="stack_manual_hint">Con un valore impostato la serie viene scattata con qualsiasi tempo; la luminosità è mantenuta da ISO e BaselineExposure.</string>
 </resources>

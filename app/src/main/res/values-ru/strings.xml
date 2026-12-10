@@ -223,4 +223,7 @@
     <string name="stack_hold">Держи неподвижно: %1$d кадров</string>
     <string name="stack_done">Стек: склеено %1$d из %2$d кадров</string>
     <string name="stack_hint">Экспериментально. Если выдержка длиннее безопасной для съёмки с рук, снимается несколько коротких RAW-кадров, они выравниваются и склеиваются в один DNG (и JPG). Держи телефон как можно неподвижнее.</string>
+    <string name="stack_frames">Кадров</string>
+    <string name="stack_frame_t">Выдержка одного кадра</string>
+    <string name="stack_manual_hint">Если задано вручную, серия снимается при любой выдержке; яркость сохраняется через ISO и BaselineExposure.</string>
 </resources>

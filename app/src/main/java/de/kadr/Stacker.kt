@@ -163,15 +163,12 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
                 val dxf = (fx[i00] * (1 - wx) + fx[i00 + 1] * wx) * (1 - wy) + (fx[i00 + TX] * (1 - wx) + fx[i00 + TX + 1] * wx) * wy
                 val dyf = (fy[i00] * (1 - wx) + fy[i00 + 1] * wx) * (1 - wy) + (fy[i00 + TX] * (1 - wx) + fy[i00 + TX + 1] * wx) * wy
                 val sx = qx + dxf; val sy = qy + dyf
-                if (sx < 0f || sy < 0f || sx > qw - 1.001f || sy > qh - 1.001f) continue
-                val X = sx.toInt(); val Y = sy.toInt(); val ax = sx - X; val ay = sy - Y
-                // each Bayer channel sampled bilinearly on its own quarter-resolution plane
+                if (sx < -0.4f || sy < -0.4f || sx > qw - 0.6f || sy > qh - 0.6f) continue
+                // nearest Bayer cell: interpolating inside a channel plane would soften every frame
+                val X = (sx + 0.5f).toInt(); val Y = (sy + 0.5f).toInt()
                 var lum = 0f
                 for (c in 0..3) {
-                    val oy = c shr 1; val ox = c and 1
-                    val p00 = (2 * Y + oy) * w + 2 * X + ox
-                    val v = ((frame[p00].toInt() and 0xFFFF) * (1 - ax) + (frame[p00 + 2].toInt() and 0xFFFF) * ax) * (1 - ay) +
-                        ((frame[p00 + 2 * w].toInt() and 0xFFFF) * (1 - ax) + (frame[p00 + 2 * w + 2].toInt() and 0xFFFF) * ax) * ay
+                    val v = (frame[(2 * Y + (c shr 1)) * w + 2 * X + (c and 1)].toInt() and 0xFFFF).toFloat()
                     ch[c] = v - black[c]; lum += ch[c]
                 }
                 val a = q0[qy * qw + qx] - bSum
@@ -215,5 +212,28 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         return out
     }
 
-    companion object { private const val LEVELS = 5; private const val TX = 8; private const val TY = 6 }
+    companion object {
+        private const val LEVELS = 5; private const val TX = 8; private const val TY = 6
+
+        /** quick gradient energy of the centre of a RAW frame (2x2 cell sums, sparse) */
+        fun sharpness(img: Image): Float {
+            val p = img.planes[0]; val sb = p.buffer.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val rs = p.rowStride / 2; val w = img.width; val h = img.height
+            fun q(x: Int, y: Int): Int = (sb.get(y * rs + x).toInt() and 0xFFFF) + (sb.get(y * rs + x + 1).toInt() and 0xFFFF) +
+                (sb.get((y + 1) * rs + x).toInt() and 0xFFFF) + (sb.get((y + 1) * rs + x + 1).toInt() and 0xFFFF)
+            var g = 0.0; var m = 0.0; var n = 0
+            var y = h / 4 and 1.inv()
+            while (y < 3 * h / 4) {
+                var x = w / 4 and 1.inv()
+                while (x < 3 * w / 4) {
+                    val c = q(x, y); val dx = q(x + 2, y) - c; val dy = q(x, y + 2) - c
+                    g += (dx * dx + dy * dy).toDouble(); m += c; n++
+                    x += 6
+                }
+                y += 6
+            }
+            val mean = m / max(n, 1)
+            return (g / max(n, 1) / max(mean * mean, 1.0)).toFloat()
+        }
+    }
 }

@@ -223,4 +223,7 @@
     <string name="stack_hold">動かさないで：%1$d 枚</string>
     <string name="stack_done">合成：%2$d 枚中 %1$d 枚を合成</string>
     <string name="stack_hint">実験的機能。シャッターが手持ちで安全な長さを超えると、短いRAWを数枚撮影し、位置を合わせて1枚のDNG（とJPG）に合成します。できるだけ動かさないでください。</string>
+    <string name="stack_frames">枚数</string>
+    <string name="stack_frame_t">1枚のシャッター</string>
+    <string name="stack_manual_hint">値を設定すると、どのシャッターでも連写します。明るさは ISO と BaselineExposure で保たれます。</string>
 </resources>

@@ -71,7 +71,7 @@ class Module(
 data class Shot(val t: Double, val iso: Double)
 
 /** most frames in one handheld stack (the RAW reader holds them all) */
-const val STACK_MAX = 12
+const val STACK_MAX = 16
 
 /** from this shutter on: start after the press settles, click only after the exposure */
 const val LONG_EXPOSURE = 0.25
@@ -666,7 +666,10 @@ class CameraController(private val ctx: Context) {
             val s = session ?: return@post
             if (rawReader == null) return@post
             val base = makeTag(Fmt.RAW, deviceRot, true).copy(raw = true, jpeg = false, stackN = n, stackEv = extraEv, stackFmt = fmt)
-            stackExec.execute { stacker = null; stackRef = null; stackGot = 0; stackFailed = 0; stackTag = base; stackThumb = null }
+            stackExec.execute {
+                for (h in held) runCatching { h.img.close() }
+                held.clear(); stacker = null; stackRef = null; stackGot = 0; stackFailed = 0; stackTag = base; stackThumb = null
+            }
             stackChars = module.chars
             val list = (0 until n).mapNotNull { buildStill(frame, base.copy(first = it == 0), deviceRot) }
             inFlight.incrementAndGet()
@@ -693,20 +696,39 @@ class CameraController(private val ctx: Context) {
                     DngCreator(stackChars ?: module.chars, res).use { it.writeImage(os, img) }
                 }
             }.onFailure { Log.e(TAG, "stackdebug", it) }
-            try {
-                val st = stacker ?: Stacker(stackChars ?: module.chars, res, img.width, img.height).also {
-                    stacker = it; stackRef = res; stackThumb = p.thumb
-                }
-                st.add(img)
-            } catch (e: Throwable) { Log.e(TAG, "stack", e) } finally { img.close() }
+            // frames wait in the RAW reader until the series is complete; then the sharpest one leads
+            val sharp = runCatching { Stacker.sharpness(img) }.getOrDefault(0f)
+            held += Held(img, res, sharp)
+            if (stackThumb == null) stackThumb = p.thumb
             stackGot++
             stackMaybeFinish()
         }
     }
 
+    private class Held(val img: Image, val res: TotalCaptureResult, val sharp: Float)
+    private val held = ArrayList<Held>()
+    /** frames under this share of the sharpest one are left out (shaken during their exposure) */
+    private val keepSharp = 0.85f
+
+    private fun mergeHeld() {
+        if (held.isEmpty()) return
+        val sorted = held.sortedByDescending { it.sharp }
+        val best = sorted[0].sharp
+        val keep = sorted.filterIndexed { i, h -> i < 2 || h.sharp >= best * keepSharp }
+        try {
+            val first = keep[0]
+            val st = Stacker(stackChars ?: module.chars, first.res, first.img.width, first.img.height)
+            stacker = st; stackRef = first.res; stackRefSize = Size(first.img.width, first.img.height)
+            for (h in keep) st.add(h.img)
+        } catch (e: Throwable) { Log.e(TAG, "stack", e) }
+        for (h in held) runCatching { h.img.close() }
+        held.clear()
+    }
+
     private fun stackMaybeFinish() {
         val tag = stackTag ?: return
         if (stackGot + stackFailed < tag.stackN) return
+        mergeHeld()
         val st = stacker; val ref = stackRef; val chars = stackChars
         stacker = null; stackTag = null
         if (st == null || ref == null || chars == null) { done(); return }
@@ -746,7 +768,7 @@ class CameraController(private val ctx: Context) {
     private fun saveRaw(img: Image, p: Pending) {
         val res = p.result!!
         p.rawDone = true; finish(img.timestamp, p)
-        if (p.tag.stackN > 0) { stackRefSize = Size(img.width, img.height); stackFrame(img, p); return }
+        if (p.tag.stackN > 0) { stackFrame(img, p); return }
         val chars = module.chars
         saver.execute {
             try {

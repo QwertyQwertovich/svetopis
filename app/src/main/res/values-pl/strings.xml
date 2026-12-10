@@ -223,4 +223,7 @@
     <string name="stack_hold">Nie ruszaj: %1$d klatek</string>
     <string name="stack_done">Stos: połączono %1$d z %2$d klatek</string>
     <string name="stack_hint">Eksperymentalne. Gdy czas jest dłuższy niż bezpieczny z ręki, robionych jest kilka krótkich klatek RAW, które są wyrównywane i łączone w jeden DNG (i JPG). Trzymaj telefon jak najstabilniej.</string>
+    <string name="stack_frames">Klatek</string>
+    <string name="stack_frame_t">Czas jednej klatki</string>
+    <string name="stack_manual_hint">Po ustawieniu wartości seria jest robiona przy każdym czasie; jasność utrzymują ISO i BaselineExposure.</string>
 </resources>

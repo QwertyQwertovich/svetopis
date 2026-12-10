@@ -423,6 +423,8 @@ class MainActivity : Activity() {
                 }
                 refreshChips()
             }
+            longPress = true
+            setOnLongClickListener { askStack(); true }
         }
         profChip = Chip(this, "").apply {
             setOnClickListener { nextProfile() }
@@ -1016,14 +1018,43 @@ class MainActivity : Activity() {
         val t = shot.t; val iso = shot.iso
         val eq = (m.eqFocal * cam.userZoom).coerceAtLeast(10f)
         val safe = (1.5 / eq).coerceIn(1 / 60.0, 1 / 20.0)
-        if (t <= safe * 1.25) return null
-        val n = ceil(t / safe).toInt().coerceIn(2, STACK_MAX)
-        var tf = t / n
-        var isoF = iso
-        if (t / safe > STACK_MAX) { tf = safe; isoF = iso * t / (STACK_MAX * safe) }
+        val setN = prefs.getInt("stackN", 0); val setT = prefs.getFloat("stackT", 0f).toDouble()
+        if (setN == 0 && setT == 0.0 && t <= safe * 1.25) return null
+        val tf0 = if (setT > 0) setT else min(safe, t / max(setN, 1))
+        val n = if (setN > 0) setN else ceil(t / tf0).toInt().coerceIn(2, STACK_MAX)
+        val tf = if (setT > 0) setT else min(tf0, t / n).coerceAtLeast(m.tMin)
+        // all frames together should collect the light of the wanted exposure; ISO makes up the rest
+        var isoF = t * iso / (n * tf)
         isoF = isoF.coerceIn(m.isoMin, m.isoRange.upper.toDouble())
         val extra = log2(t * iso / (tf * isoF)).coerceAtLeast(0.0)
         return Triple(Shot(tf, isoF), n, extra)
+    }
+
+    private fun askStack() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(18f), dpi(8f), dpi(18f), 0) }
+        fun row(title: String, labels: List<String>, sel: Int, pick: (Int) -> Unit) {
+            col.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 15f; setPadding(0, dpi(10f), 0, dpi(6f)) })
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val chips = labels.mapIndexed { i, l -> Chip(this, l).apply { textSize = 13f; on = i == sel } }
+            chips.forEachIndexed { i, c ->
+                c.setOnClickListener { chips.forEachIndexed { j, o -> o.on = j == i }; pick(i) }
+                r.addView(c, LinearLayout.LayoutParams(-2, dpi(36f)).apply { rightMargin = dpi(6f) })
+            }
+            col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(r) })
+        }
+        val ns = listOf(0, 4, 6, 8, 12, 16)
+        val ts = listOf(0.0, 1 / 10.0, 1 / 15.0, 1 / 20.0, 1 / 30.0, 1 / 60.0, 1 / 125.0)
+        val auto = getString(R.string.auto)
+        row(getString(R.string.stack_frames), ns.map { if (it == 0) auto else "$it" }, ns.indexOf(prefs.getInt("stackN", 0)).coerceAtLeast(0)) {
+            prefs.edit().putInt("stackN", ns[it]).apply()
+        }
+        val curT = prefs.getFloat("stackT", 0f).toDouble()
+        row(getString(R.string.stack_frame_t), ts.map { if (it == 0.0) auto else Fmt3.shutter(it) }, ts.indexOfFirst { abs(it - curT) < 1e-4 }.coerceAtLeast(0)) {
+            prefs.edit().putFloat("stackT", ts[it].toFloat()).apply()
+        }
+        col.addView(TextView(this).apply { text = getString(R.string.stack_manual_hint); setTextColor(0xFF999999.toInt()); textSize = 12f; setPadding(0, dpi(10f), 0, 0) })
+        android.app.AlertDialog.Builder(this).setTitle(getString(R.string.stack_short)).setView(col)
+            .setPositiveButton("OK") { _, _ -> prefs.edit().putBoolean("stack", true).apply(); refreshChips() }.show()
     }
 
     private fun fire() {

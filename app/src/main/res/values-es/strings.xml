@@ -223,4 +223,7 @@
     <string name="stack_hold">Quieto: %1$d fotogramas</string>
     <string name="stack_done">Pila: %1$d de %2$d fotogramas unidos</string>
     <string name="stack_hint">Experimental. Si la exposición es más larga de lo seguro a pulso, se toman varios fotogramas RAW cortos, se alinean y se unen en un DNG (y JPG). Mantén el teléfono lo más quieto posible.</string>
+    <string name="stack_frames">Fotogramas</string>
+    <string name="stack_frame_t">Exposición por fotograma</string>
+    <string name="stack_manual_hint">Con un valor fijado, la serie se toma con cualquier exposición; el brillo se mantiene con ISO y BaselineExposure.</string>
 </resources>
