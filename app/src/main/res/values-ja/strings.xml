@@ -90,7 +90,6 @@
     <string name="name_hint">名前</string>
     <string name="profile_default">プロファイル</string>
     <string name="pe_program">露出プログラム</string>
-    <string name="pe_program_hint">線は明るいシーン（左下）から暗いシーンへ進みます。暗いほど線の先へ進みます。水平部分はシャッターを長くし、垂直部分はISOを上げ、斜めの部分は両方を行います。最初と最後の点が上限・下限です。点をドラッグ、空白をタップで追加、点を長押しで削除。影の部分は現在のモジュールでは不可能な範囲です。</string>
     <string name="pe_templates">テンプレートから開始:</string>
     <string name="pe_shutter_prio">シャッター優先</string>
     <string name="pe_iso_prio">ISO優先</string>
@@ -216,4 +215,8 @@
     <string name="dial_zoom">ズーム</string>
     <string name="stab_short">手ブレ</string>
     <string name="mic_short">マイク</string>
+    <string name="pe_program_hint">線は明るいシーン（左下）から暗いシーンへ進みます。水平部分はシャッターを長くし、垂直部分はISOを上げ、斜めは両方を行います。最初と最後の点が上限・下限です。点をタップして選択し、ドラッグするか下の目盛りで微調整します。影の部分は現在のレンズでは不可能な範囲です。</string>
+    <string name="pe_point">選択中の点：%1$d / %2$d</string>
+    <string name="pe_add_point">＋ 点</string>
+    <string name="pe_del_point">− 点</string>
 </resources>

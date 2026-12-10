@@ -11,6 +11,7 @@ import kotlin.math.roundToInt
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 fun Context.dp(v: Float) = v * resources.displayMetrics.density
 
@@ -24,7 +25,7 @@ class OverlayView(ctx: Context) : View(ctx) {
     var focusColor = Color.WHITE; set(v) { field = v; invalidate() }
     private var focusAt = 0L
     var spotMode = false
-    var uiRotation = 0
+    var uiRotation = 0; set(v) { field = v; invalidate() }
     private var flashUntil = 0L
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -57,7 +58,10 @@ class OverlayView(ctx: Context) : View(ctx) {
             val ok = abs(dev) < 1f
             levelPaint.color = if (ok) 0xFF5CE07A.toInt() else 0xEEFFFFFF.toInt()
             val cx = w / 2; val cy = h / 2
-            val len = w * 0.22f
+            val land = uiRotation == 90 || uiRotation == 270
+            val len = (if (land) h else w) * 0.22f
+            // in landscape the whole level turns with the phone, so it follows the real horizon
+            c.save(); c.rotate(-uiRotation.toFloat(), cx, cy)
             c.save()
             c.rotate(-dev, cx, cy)
             c.drawLine(cx - len, cy, cx - len * 0.25f, cy, levelPaint)
@@ -74,7 +78,8 @@ class OverlayView(ctx: Context) : View(ctx) {
                 focusPaint.color = levelPaint.color
                 c.drawCircle(cx, cy, context.dp(10f), focusPaint)
             }
-            if (!ok) { c.save(); c.rotate(-uiRotation.toFloat(), cx, cy); c.drawText("%.1f°".format(dev), cx, cy - context.dp(14f), textPaint); c.restore() }
+            if (!ok) c.drawText("%.1f°".format(dev), cx, cy - context.dp(14f), textPaint)
+            c.restore()
         }
         if (focusX >= 0) {
             val age = System.currentTimeMillis() - focusAt
@@ -128,12 +133,30 @@ class HistogramView(ctx: Context) : View(ctx) {
  */
 class ProgramCurveView(ctx: Context) : View(ctx) {
     var points: MutableList<PPoint> = mutableListOf(); set(v) { field = v; invalidate() }
-    var limits = doubleArrayOf(1 / 8000.0, 30.0, 100.0, 6400.0) // tMin tMax isoMin isoMax of current module
+    var limits = doubleArrayOf(1 / 8000.0, 30.0, 100.0, 6400.0) // tMin tMax isoMin isoMax of current module (shaded)
+    var hard = doubleArrayOf(1 / 16000.0, 30.0, 50.0, 25600.0)  // the line never leaves this
     var onChange: (() -> Unit)? = null
     var marker: PPoint? = null; set(v) { field = v; invalidate() }
+    /** selected point (stays selected after the finger lifts), -1 = none */
+    var selected = -1; set(v) { field = v; onSelect?.invoke(v); invalidate() }
+    var onSelect: ((Int) -> Unit)? = null
 
     private val xMin = -13.0; private val xMax = 5.0       // log2 seconds
-    private val yMin = -0.4; private val yMax = 6.4        // log2(iso/100)
+    private val yMin = -0.4; private val yMax = 8.4        // log2(iso/100)
+
+    /** allowed box for point i: between its neighbours and inside what the lens can do */
+    fun boundsOf(i: Int): DoubleArray {
+        val lo = points.getOrNull(i - 1); val hi = points.getOrNull(i + 1)
+        val tLo = max(lo?.t ?: 0.0, hard[0]); val tHi = min(hi?.t ?: 1e9, hard[1])
+        val iLo = max(lo?.iso ?: 0.0, hard[2]); val iHi = min(hi?.iso ?: 1e9, hard[3])
+        return doubleArrayOf(tLo, max(tLo, tHi), iLo, max(iLo, iHi))
+    }
+
+    fun movePoint(i: Int, t: Double, iso: Double) {
+        val b = boundsOf(i)
+        points[i] = PPoint(t.coerceIn(b[0], b[1]), iso.coerceIn(b[2], b[3]))
+        onChange?.invoke(); invalidate()
+    }
     private val padL = ctx.dp(44f); private val padB = ctx.dp(28f); private val padT = ctx.dp(10f); private val padR = ctx.dp(12f)
 
     private val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x44FFFFFF; strokeWidth = ctx.dp(1f) }
@@ -181,7 +204,7 @@ class ProgramCurveView(ctx: Context) : View(ctx) {
             c.drawText(Fmt3.shutter(t), x, h - padB + context.dp(16f), label)
         }
         label.textAlign = Paint.Align.RIGHT
-        for (s in 0..6) {
+        for (s in 0..8) {
             val iso = 100 * 2.0.pow(s); val y = py(iso)
             c.drawLine(padL - context.dp(4f), y, padL, y, axis)
             c.drawText(Fmt3.iso(iso), padL - context.dp(6f), y + context.dp(4f), label)
@@ -191,28 +214,24 @@ class ProgramCurveView(ctx: Context) : View(ctx) {
         points.forEachIndexed { i, p -> if (i == 0) path.moveTo(px(p.t), py(p.iso)) else path.lineTo(px(p.t), py(p.iso)) }
         c.drawPath(path, lineP)
         points.forEachIndexed { i, p ->
-            c.drawCircle(px(p.t), py(p.iso), context.dp(if (i == drag) 10f else 7f), if (i == drag) dotSel else dot)
+            c.drawCircle(px(p.t), py(p.iso), context.dp(if (i == selected) 10f else 7f), if (i == selected) dotSel else dot)
         }
         marker?.let { c.drawCircle(px(it.t), py(it.iso), context.dp(6f), markP) }
-        if (drag >= 0) {
-            val p = points[drag]
+        if (selected in points.indices) {
+            val p = points[selected]
             val txt = "${Fmt3.shutter(p.t)}  ISO ${Fmt3.iso(p.iso)}"
             tip.textAlign = Paint.Align.CENTER
-            c.drawText(txt, (px(p.t)).coerceIn(padL + 60, w - 60), (py(p.iso) - context.dp(18f)).coerceAtLeast(padT + context.dp(14f)), tip)
+            val half = tip.measureText(txt) / 2 + context.dp(4f)
+            c.drawText(txt, (px(p.t)).coerceIn(padL + half, w - half), (py(p.iso) - context.dp(18f)).coerceAtLeast(padT + context.dp(14f)), tip)
         }
     }
 
     private var drag = -1
-    private var downX = 0f; private var downY = 0f; private var downAt = 0L; private var moved = false
-    private val longPress = Runnable {
-        if (drag >= 0 && !moved && points.size > 2) {
-            points.removeAt(drag); drag = -1; onChange?.invoke(); invalidate()
-            performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-        }
-    }
+    private var downX = 0f; private var downY = 0f; private var moved = false
+    private var offX = 0f; private var offY = 0f
 
     private fun nearest(x: Float, y: Float): Int {
-        var best = -1; var bd = context.dp(28f)
+        var best = -1; var bd = context.dp(32f)
         points.forEachIndexed { i, p ->
             val d = kotlin.math.hypot(px(p.t) - x, py(p.iso) - y)
             if (d < bd) { bd = d; best = i }
@@ -224,28 +243,23 @@ class ProgramCurveView(ctx: Context) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true)
-                downX = e.x; downY = e.y; downAt = System.currentTimeMillis(); moved = false
+                downX = e.x; downY = e.y; moved = false
                 drag = nearest(e.x, e.y)
-                if (drag >= 0) postDelayed(longPress, 550)
-                invalidate()
+                if (drag >= 0) {
+                    // keep the grab offset so the point does not jump under the finger
+                    offX = px(points[drag].t) - e.x; offY = py(points[drag].iso) - e.y
+                    selected = drag
+                }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (abs(e.x - downX) + abs(e.y - downY) > context.dp(6f)) { moved = true; removeCallbacks(longPress) }
+                if (abs(e.x - downX) + abs(e.y - downY) > context.dp(6f)) moved = true
                 if (drag >= 0 && moved) {
-                    val lo = points.getOrNull(drag - 1); val hi = points.getOrNull(drag + 1)
-                    var t = Fmt3.snapShutter(tAt(e.x))
-                    var iso = Fmt3.snapIso(isoAt(e.y))
-                    t = t.coerceIn(lo?.t ?: 1 / 16000.0, hi?.t ?: 30.0)
-                    iso = iso.coerceIn(lo?.iso ?: 50.0, hi?.iso ?: 12800.0)
-                    points[drag] = PPoint(t, iso)
-                    onChange?.invoke(); invalidate()
+                    movePoint(drag, Fmt3.snapShutter(tAt(e.x + offX)), Fmt3.snapIso(isoAt(e.y + offY)))
+                    onSelect?.invoke(drag)
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(longPress)
-                if (drag < 0 && !moved && e.actionMasked == MotionEvent.ACTION_UP && System.currentTimeMillis() - downAt < 400) {
-                    addPoint(Fmt3.snapShutter(tAt(e.x)), Fmt3.snapIso(isoAt(e.y)))
-                }
+                if (drag < 0 && !moved && e.actionMasked == MotionEvent.ACTION_UP) selected = -1
                 drag = -1
                 parent.requestDisallowInterceptTouchEvent(false)
                 invalidate()
@@ -254,14 +268,21 @@ class ProgramCurveView(ctx: Context) : View(ctx) {
         return true
     }
 
-    private fun addPoint(t: Double, iso: Double) {
-        val e = t * iso
-        var idx = points.indexOfFirst { it.t * it.iso > e }
-        if (idx < 0) idx = points.size
-        val lo = points.getOrNull(idx - 1); val hi = points.getOrNull(idx)
-        val p = PPoint(t.coerceIn(lo?.t ?: 1 / 16000.0, hi?.t ?: 30.0), iso.coerceIn(lo?.iso ?: 50.0, hi?.iso ?: 12800.0))
-        points.add(idx, p)
-        onChange?.invoke()
+    /** new point halfway (in log space) between the selected one and its neighbour */
+    fun addAfterSelected() {
+        if (points.size < 2) return
+        val i = if (selected in 0 until points.size - 1) selected else if (selected == points.size - 1) selected - 1 else points.size / 2 - 1
+        val a = points[i]; val b = points[i + 1]
+        points.add(i + 1, PPoint(sqrt(a.t * b.t), sqrt(a.iso * b.iso)))
+        selected = i + 1
+        onChange?.invoke(); invalidate()
+    }
+
+    fun deleteSelected() {
+        if (points.size <= 2 || selected !in points.indices) return
+        points.removeAt(selected)
+        selected = selected.coerceAtMost(points.size - 1)
+        onChange?.invoke(); invalidate()
     }
 }
 
@@ -416,7 +437,9 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
     private var lastIdx = -1
     private val step = ctx.dp(13f)
     private val leftW = ctx.dp(92f)
-    private val badgeW = ctx.dp(62f)
+    var showBadge = true; set(v) { field = v; invalidate() }
+    val isDragging get() = dragging
+    private val badgeW get() = if (showBadge) context.dp(62f) else context.dp(6f)
     private val vt by lazy { android.view.VelocityTracker.obtain() }
 
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt(); strokeWidth = ctx.dp(1.2f) }
@@ -533,6 +556,7 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
             c.drawText(title, context.dp(12f), h * 0.36f, titleP)
             c.drawText(vt, context.dp(12f), h * 0.8f, valueP)
         }
+        if (!showBadge) { if (again) postInvalidateOnAnimation(); return }
         // badge
         val bl = rr + context.dp(8f); val bt = h * 0.22f; val bb = h * 0.78f
         val on = if (hasAuto) auto else abs(current) < 1e-6
@@ -558,12 +582,13 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
     private var downX = 0f; private var lastX = 0f; private var onBadge = false; private var moved = false
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!isEnabled) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent.requestDisallowInterceptTouchEvent(true)
                 vt.clear(); vt.addMovement(e)
                 downX = e.x; lastX = e.x; moved = false; vel = 0f
-                onBadge = e.x > width - badgeW
+                onBadge = showBadge && e.x > width - badgeW
                 lastIdx = pos.roundToInt()
             }
             MotionEvent.ACTION_MOVE -> {

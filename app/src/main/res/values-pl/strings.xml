@@ -90,7 +90,6 @@
     <string name="name_hint">Nazwa</string>
     <string name="profile_default">Profil</string>
     <string name="pe_program">Program ekspozycji</string>
-    <string name="pe_program_hint">Linia biegnie od jasnej sceny (lewy dół) do ciemnej. Im ciemniej, tym dalej po linii: odcinek poziomy wydłuża czas naświetlania, pionowy podnosi ISO, ukośny robi jedno i drugie. Pierwszy i ostatni punkt to granice. Przeciągaj punkty, dotknij pustego miejsca, aby dodać punkt, przytrzymaj punkt, aby go usunąć. Zacieniony obszar to to, czego bieżący moduł nie potrafi.</string>
     <string name="pe_templates">Zacznij od szablonu:</string>
     <string name="pe_shutter_prio">Priorytet migawki</string>
     <string name="pe_iso_prio">Priorytet ISO</string>
@@ -216,4 +215,8 @@
     <string name="dial_zoom">ZOOM</string>
     <string name="stab_short">Stab</string>
     <string name="mic_short">Mikr.</string>
+    <string name="pe_program_hint">Linia biegnie od jasnej sceny (lewy dół) do ciemnej. Odcinek poziomy wydłuża czas, pionowy podnosi ISO, ukośny robi jedno i drugie. Pierwszy i ostatni punkt to granice. Dotknij punktu, aby go wybrać, przeciągnij go lub dostrój skalami poniżej. Zacieniony obszar to to, czego bieżący obiektyw nie potrafi.</string>
+    <string name="pe_point">Wybrany punkt: %1$d z %2$d</string>
+    <string name="pe_add_point">＋ punkt</string>
+    <string name="pe_del_point">− punkt</string>
 </resources>

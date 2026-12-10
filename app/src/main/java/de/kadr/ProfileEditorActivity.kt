@@ -19,6 +19,43 @@ class ProfileEditorActivity : Activity() {
     private lateinit var curve: ProgramCurveView
     private lateinit var summary: TextView
     private lateinit var bounds: TextView
+    private lateinit var pointLabel: TextView
+    private lateinit var tDial: DialView
+    private lateinit var isoDial: DialView
+    private lateinit var delBtn: Chip
+
+    private fun stops(lo: Double, hi: Double, base: Double): List<Double> {
+        val l = ArrayList<Double>()
+        var e = kotlin.math.ceil(kotlin.math.log2(lo / base) * 3 - 1e-6) / 3
+        while (base * Math.pow(2.0, e) <= hi * 1.01) { l += base * Math.pow(2.0, e); e += 1.0 / 3 }
+        return l
+    }
+
+    private var syncing = false
+
+    /** dials follow the selected point */
+    private fun syncPoint() {
+        if (!::tDial.isInitialized) return
+        val i = curve.selected
+        val has = i in p.points.indices
+        tDial.alpha = if (has) 1f else 0.35f; isoDial.alpha = tDial.alpha
+        tDial.isEnabled = has; isoDial.isEnabled = has
+        delBtn.alpha = if (has && p.points.size > 2) 1f else 0.35f
+        if (!has) { pointLabel.text = getString(R.string.pe_point, 0, p.points.size); return }
+        pointLabel.text = getString(R.string.pe_point, i + 1, p.points.size)
+        syncing = true
+        if (!tDial.isDragging) tDial.setManual(p.points[i].t)
+        if (!isoDial.isDragging) isoDial.setManual(p.points[i].iso)
+        syncing = false
+    }
+
+    private fun editSelected(t: Double? = null, iso: Double? = null) {
+        if (syncing) return
+        val i = curve.selected
+        if (i !in p.points.indices) return
+        val old = p.points[i]
+        curve.movePoint(i, t ?: old.t, iso ?: old.iso)
+    }
 
     private fun dpi(v: Float) = dp(v).roundToInt()
 
@@ -54,27 +91,64 @@ class ProfileEditorActivity : Activity() {
         curve = ProgramCurveView(this)
         curve.points = p.points
         intent.getDoubleArrayExtra("limits")?.let { curve.limits = it }
-        curve.onChange = { refreshSummary() }
-        col.addView(curve, LinearLayout.LayoutParams(-1, dpi(320f)))
+        intent.getDoubleArrayExtra("hard")?.let { h ->
+            curve.hard = h
+            p.points = Program.clampTo(p.points, h[0], h[1], h[2], h[3]).toMutableList()
+            Program.normalize(p.points)
+            curve.points = p.points
+        }
+        curve.onChange = { refreshSummary(); syncPoint() }
+        col.addView(curve, LinearLayout.LayoutParams(-1, dpi(300f)))
+
+        // fine control of the selected point
+        pointLabel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; setPadding(0, dpi(10f), 0, dpi(4f)) }
+        col.addView(pointLabel)
+        val lim = curve.hard
+        tDial = DialView(this, getString(R.string.lbl_shutter), false).apply {
+            showBadge = false
+            format = { Fmt3.shutter(it) }
+            isMajor = { kotlin.math.abs(kotlin.math.log2(it) - kotlin.math.log2(it).roundToInt()) < 0.02 }
+            setValues(stops(lim[0], lim[1], 1.0).toDoubleArray(), p.points.first().t)
+            onManual = { v -> editSelected(t = v) }
+        }
+        isoDial = DialView(this, "ISO", false).apply {
+            showBadge = false
+            format = { Fmt3.iso(it) }
+            isMajor = { kotlin.math.abs(kotlin.math.log2(it / 100) - kotlin.math.log2(it / 100).roundToInt()) < 0.02 }
+            setValues(stops(lim[2], lim[3], 100.0).toDoubleArray(), p.points.first().iso)
+            onManual = { v -> editSelected(iso = v) }
+        }
+        col.addView(tDial, LinearLayout.LayoutParams(-1, dpi(46f)).apply { bottomMargin = dpi(2f) })
+        col.addView(isoDial, LinearLayout.LayoutParams(-1, dpi(46f)))
+        val pr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(6f), 0, 0) }
+        pr.addView(Chip(this, "◀").apply { setOnClickListener { curve.selected = (curve.selected - 1).coerceAtLeast(0) } },
+            LinearLayout.LayoutParams(0, dpi(40f), 1f).apply { rightMargin = dpi(6f) })
+        pr.addView(Chip(this, "▶").apply { setOnClickListener { curve.selected = (curve.selected + 1).coerceAtMost(p.points.size - 1) } },
+            LinearLayout.LayoutParams(0, dpi(40f), 1f).apply { rightMargin = dpi(6f) })
+        pr.addView(Chip(this, getString(R.string.pe_add_point)).apply { setOnClickListener { curve.addAfterSelected() } },
+            LinearLayout.LayoutParams(0, dpi(40f), 1.4f).apply { rightMargin = dpi(6f) })
+        delBtn = Chip(this, getString(R.string.pe_del_point)).apply { setOnClickListener { curve.deleteSelected() } }
+        pr.addView(delBtn, LinearLayout.LayoutParams(0, dpi(40f), 1.4f))
+        col.addView(pr)
+        curve.onSelect = { syncPoint() }
+        curve.selected = 0
         bounds = TextView(this).apply { setTextColor(0xFFFFC94A.toInt()); textSize = 14f; setPadding(0, dpi(6f), 0, 0) }
         col.addView(bounds)
         summary = TextView(this).apply { setTextColor(0xFFBBBBBB.toInt()); textSize = 13f; setPadding(0, dpi(4f), 0, 0) }
         col.addView(summary)
 
         col.addView(note(getString(R.string.pe_templates)))
-        val presetRow = flow()
-        for (pr in Presets.all(this)) presetRow.addView(chip(pr.name) {
-            p.points = pr.points.toMutableList(); curve.points = p.points; refreshSummary()
-        })
-        presetRow.addView(chip(getString(R.string.pe_shutter_prio)) {
-            val a = p.points.first(); val z = p.points.last()
-            p.points = mutableListOf(a, PPoint(a.t, z.iso), z); curve.points = p.points; refreshSummary()
-        })
-        presetRow.addView(chip(getString(R.string.pe_iso_prio)) {
-            val a = p.points.first(); val z = p.points.last()
-            p.points = mutableListOf(a, PPoint(z.t, a.iso), z); curve.points = p.points; refreshSummary()
-        })
-        col.addView(presetRow)
+        val tplRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun tpl(label: String, make: () -> MutableList<PPoint>) {
+            tplRow.addView(Chip(this, label).apply { textSize = 13f; setOnClickListener {
+                p.points = Program.clampTo(make(), lim[0], lim[1], lim[2], lim[3]).toMutableList()
+                curve.points = p.points; curve.selected = 0; refreshSummary()
+            } }, LinearLayout.LayoutParams(-2, dpi(38f)).apply { rightMargin = dpi(6f) })
+        }
+        for (pr in Presets.all(this)) tpl(pr.displayName(this)) { pr.points.toMutableList() }
+        tpl(getString(R.string.pe_shutter_prio)) { val a = p.points.first(); val z = p.points.last(); mutableListOf(a, PPoint(a.t, z.iso), z) }
+        tpl(getString(R.string.pe_iso_prio)) { val a = p.points.first(); val z = p.points.last(); mutableListOf(a, PPoint(z.t, a.iso), z) }
+        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tplRow) })
 
         col.addView(header(getString(R.string.pe_ev)))
         val evLabel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15f }

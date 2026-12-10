@@ -90,7 +90,6 @@
     <string name="name_hint">名称</string>
     <string name="profile_default">配置</string>
     <string name="pe_program">曝光程序</string>
-    <string name="pe_program_hint">曲线从明亮场景（左下）通向暗场景。场景越暗，越沿曲线向前：水平段延长快门，垂直段提高 ISO，斜线两者同时进行。第一个和最后一个点是上下限。拖动点；点按空白处添加点；长按点删除。阴影区域是当前模组无法达到的范围。</string>
     <string name="pe_templates">从模板开始：</string>
     <string name="pe_shutter_prio">快门优先</string>
     <string name="pe_iso_prio">ISO 优先</string>
@@ -216,4 +215,8 @@
     <string name="dial_zoom">变焦</string>
     <string name="stab_short">防抖</string>
     <string name="mic_short">麦克风</string>
+    <string name="pe_program_hint">曲线从明亮场景（左下）通向暗场景。水平段延长快门，垂直段提高 ISO，斜线两者同时进行。第一个和最后一个点是上下限。点按一个点来选中，拖动它，或用下方刻度微调。阴影区域是当前镜头无法达到的范围。</string>
+    <string name="pe_point">已选点：%1$d / %2$d</string>
+    <string name="pe_add_point">＋ 点</string>
+    <string name="pe_del_point">− 点</string>
 </resources>

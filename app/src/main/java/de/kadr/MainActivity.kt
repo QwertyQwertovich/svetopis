@@ -184,8 +184,17 @@ class MainActivity : Activity() {
 
     override fun onDestroy() { super.onDestroy(); cam.release(); sound.release() }
 
+    private var probing = false
+
     private fun openCamera() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        intent.getStringExtra("probe")?.let { id ->
+            if (probing) return
+            probing = true; intent.removeExtra("probe")
+            Toast.makeText(this, "probe $id…", Toast.LENGTH_SHORT).show()
+            Probe.run(this, id) { r -> ui.post { probing = false; Toast.makeText(this, "probe done", Toast.LENGTH_LONG).show(); openCamera() } }
+            return
+        }
         val st = texture.surfaceTexture ?: return
         opened = false
         cam.open(cam.modules[moduleIdx], st)
@@ -541,7 +550,13 @@ class MainActivity : Activity() {
     private fun editProfile(i: Int) {
         startActivity(Intent(this, ProfileEditorActivity::class.java)
             .putExtra("index", i)
-            .putExtra("limits", cam.module.let { doubleArrayOf(it.tMin, it.tMax, it.isoMin, it.isoMax) }))
+            .putExtra("limits", cam.module.let { doubleArrayOf(it.tMin, it.tMax, it.isoMin, it.isoMax) })
+            // a profile serves every lens: the line may not leave what the widest one can do
+            .putExtra("hard", cam.modules.filter { !it.front }.let { ms ->
+                val b = ms.map { it.allowBoost }; ms.forEach { it.allowBoost = true }
+                val r = doubleArrayOf(ms.minOf { it.tMin }, ms.maxOf { it.tMax }, ms.minOf { it.isoMin }, ms.maxOf { it.isoMax })
+                ms.forEachIndexed { i, m -> m.allowBoost = b[i] }; r
+            }))
     }
 
     private fun applyProfile(fromTap: Boolean) {
@@ -562,6 +577,8 @@ class MainActivity : Activity() {
         fmtChips.forEach { (k, c) -> c.on = k == f }
         if (save) prefs.edit().putString("fmt", f.name).apply()
         if (::zoomDial.isInitialized) { if (f == Fmt.RAW) setZoom(1f) else refreshZoom() }
+        for (m in cam.modules) m.allowBoost = f != Fmt.RAW || videoMode
+        if (::isoDial.isInitialized) { refreshDials(); recompute() }
     }
 
     /** digital zoom: crops JPG and video; a DNG always keeps the whole sensor, so plain RAW has none */

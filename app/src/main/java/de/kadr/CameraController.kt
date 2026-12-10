@@ -43,9 +43,18 @@ class Module(
     val tRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
     val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
     val tMin get() = tRange.lower / 1e9
-    val tMax get() = min(tRange.upper / 1e9, 30.0)
+    /** Nubia firmware takes exposures up to minutes through its own tag; Camera2 only advertises ~0.2 s */
+    val longExpNs: Long = runCatching {
+        chars.get(CameraCharacteristics.Key("com.nubia.staticinfo.exposuretime_support", LongArray::class.java))?.getOrNull(1)
+    }.getOrNull() ?: 0L
+    val tMaxNs: Long get() = if (longExpNs > tRange.upper) min(longExpNs, 30_000_000_000L) else tRange.upper
+    val tMax get() = min(tMaxNs / 1e9, 30.0)
     val isoMin get() = isoRange.lower.toDouble()
-    val isoMax get() = isoRange.upper.toDouble()
+    /** above the sensor's ISO the ISP adds digital gain (JPEG only; a DNG keeps the sensor ISO) */
+    val boostMax: Int = chars.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE)?.upper ?: 100
+    /** off for plain RAW: the gain would not reach the DNG */
+    var allowBoost = true
+    val isoMax get() = if (!allowBoost) isoRange.upper.toDouble() else min(isoRange.upper * max(1.0, boostMax / 100.0), isoRange.upper * 4.0)
     val minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
     val sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
     val activeArray: Rect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)!!
@@ -60,6 +69,8 @@ class Module(
 }
 
 data class Shot(val t: Double, val iso: Double)
+
+private val NUBIA_EXPOSURE = CaptureRequest.Key("com.nubia.chi.exposuretime", Long::class.java)
 
 class CameraController(private val ctx: Context) {
     companion object { const val TAG = "Kadr" }
@@ -274,9 +285,15 @@ class CameraController(private val ctx: Context) {
                 b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
         } else {
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-            val t = (shot.t * 1e9).toLong().coerceIn(module.tRange.lower, module.tRange.upper)
+            val t = (shot.t * 1e9).toLong().coerceIn(module.tRange.lower, module.tMaxNs)
             b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, t)
-            b.set(CaptureRequest.SENSOR_SENSITIVITY, shot.iso.toInt().coerceIn(module.isoRange.lower, module.isoRange.upper))
+            if (t > module.tRange.upper) runCatching { b.set(NUBIA_EXPOSURE, t) }
+            val sensorIso = shot.iso.toInt().coerceIn(module.isoRange.lower, module.isoRange.upper)
+            b.set(CaptureRequest.SENSOR_SENSITIVITY, sensorIso)
+            if (module.boostMax > 100 && module.allowBoost) {
+                val boost = (shot.iso / sensorIso * 100).roundToIntSafe().coerceIn(100, module.boostMax)
+                b.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, boost)
+            }
             b.set(CaptureRequest.SENSOR_FRAME_DURATION, if (still) t else max(t, 33_333_333L))
         }
         val k = wbKelvin

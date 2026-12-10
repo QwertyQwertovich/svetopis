@@ -90,7 +90,6 @@
     <string name="name_hint">Nombre</string>
     <string name="profile_default">Perfil</string>
     <string name="pe_program">Programa de exposición</string>
-    <string name="pe_program_hint">La línea va de una escena luminosa (abajo a la izquierda) a una oscura. Cuanto más oscura, más se avanza por la línea: un tramo horizontal alarga la exposición, uno vertical sube el ISO, uno diagonal hace ambas cosas. El primer y el último punto son los límites. Arrastra los puntos, toca un espacio vacío para añadir uno y mantén pulsado un punto para eliminarlo. La zona sombreada es lo que el módulo actual no puede hacer.</string>
     <string name="pe_templates">Empezar con una plantilla:</string>
     <string name="pe_shutter_prio">Prioridad a la obturación</string>
     <string name="pe_iso_prio">Prioridad ISO</string>
@@ -216,4 +215,8 @@
     <string name="dial_zoom">ZOOM</string>
     <string name="stab_short">Estab</string>
     <string name="mic_short">Micro</string>
+    <string name="pe_program_hint">La línea va de una escena luminosa (abajo a la izquierda) a una oscura. Un tramo horizontal alarga la exposición, uno vertical sube el ISO, uno diagonal hace ambas cosas. El primer y el último punto son los límites. Toca un punto para elegirlo, arrástralo o ajústalo con las ruedas de abajo. La zona sombreada es lo que el objetivo actual no puede hacer.</string>
+    <string name="pe_point">Punto elegido: %1$d de %2$d</string>
+    <string name="pe_add_point">＋ punto</string>
+    <string name="pe_del_point">− punto</string>
 </resources>

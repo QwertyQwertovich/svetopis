@@ -90,7 +90,6 @@
     <string name="name_hint">Назва</string>
     <string name="profile_default">Профіль</string>
     <string name="pe_program">Програма експозиції</string>
-    <string name="pe_program_hint">Лінія йде від яскравої сцени (ліворуч унизу) до темної. Що темніше, то далі по лінії: горизонтальна ділянка подовжує витримку, вертикальна підвищує ISO, похила робить і те, і те. Перша й остання точки — межі. Перетягуй точки, дотик до порожнього місця додає точку, довге натискання на точку видаляє її. Тінь — те, чого не вміє поточний модуль.</string>
     <string name="pe_templates">Почати з шаблону:</string>
     <string name="pe_shutter_prio">Пріоритет витримки</string>
     <string name="pe_iso_prio">Пріоритет ISO</string>
@@ -216,4 +215,8 @@
     <string name="dial_zoom">ЗУМ</string>
     <string name="stab_short">Стаб</string>
     <string name="mic_short">Звук</string>
+    <string name="pe_program_hint">Лінія йде від яскравої сцени (ліворуч унизу) до темної. Горизонтальна ділянка подовжує витримку, вертикальна підвищує ISO, похила робить і те, і те. Перша й остання точки — межі. Торкнися точки, щоб вибрати, тягни її або підлаштуй шкалами нижче. Тінь — те, чого не вміє поточний модуль.</string>
+    <string name="pe_point">Вибрано точку %1$d з %2$d</string>
+    <string name="pe_add_point">＋ точка</string>
+    <string name="pe_del_point">− точка</string>
 </resources>

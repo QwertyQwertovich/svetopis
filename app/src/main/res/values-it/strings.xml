@@ -90,7 +90,6 @@
     <string name="name_hint">Nome</string>
     <string name="profile_default">Profilo</string>
     <string name="pe_program">Programma di esposizione</string>
-    <string name="pe_program_hint">La linea va da una scena luminosa (in basso a sinistra) a una scura. Più è scura, più si avanza sulla linea: un tratto orizzontale allunga il tempo, uno verticale alza gli ISO, uno obliquo fa entrambe le cose. Il primo e l\'ultimo punto sono i limiti. Trascina i punti, tocca uno spazio vuoto per aggiungerne uno, tieni premuto un punto per eliminarlo. L\'area ombreggiata è ciò che il modulo attuale non può fare.</string>
     <string name="pe_templates">Parti da un modello:</string>
     <string name="pe_shutter_prio">Priorità tempi</string>
     <string name="pe_iso_prio">Priorità ISO</string>
@@ -216,4 +215,8 @@
     <string name="dial_zoom">ZOOM</string>
     <string name="stab_short">Stab</string>
     <string name="mic_short">Micro</string>
+    <string name="pe_program_hint">La linea va da una scena luminosa (in basso a sinistra) a una scura. Un tratto orizzontale allunga il tempo, uno verticale alza gli ISO, uno obliquo fa entrambe le cose. Il primo e l\'ultimo punto sono i limiti. Tocca un punto per sceglierlo, trascinalo o regolalo con le rotelle sotto. L\'area ombreggiata è ciò che l\'obiettivo attuale non può fare.</string>
+    <string name="pe_point">Punto scelto: %1$d di %2$d</string>
+    <string name="pe_add_point">＋ punto</string>
+    <string name="pe_del_point">− punto</string>
 </resources>
