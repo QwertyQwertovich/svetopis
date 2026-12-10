@@ -157,6 +157,7 @@ class MainActivity : Activity() {
         cam.watermark = settings.watermark
         cam.videoQuality = settings.videoQuality
         cam.videoStab = prefs.getBoolean("stab", true)
+        cam.photoOis = prefs.getBoolean("ois", true)
         startLocation()
         buildProfileRow(); applyProfile(false); restoreShooting()
         loadLastThumb()
@@ -403,8 +404,10 @@ class MainActivity : Activity() {
         } }
         stabChip = Chip(this, getString(R.string.stab_short)).apply { setOnClickListener {
             if (cam.recording) return@setOnClickListener
-            prefs.edit().putBoolean("stab", !prefs.getBoolean("stab", true)).apply()
-            cam.videoStab = prefs.getBoolean("stab", true); cam.refresh(); refreshChips()
+            val key = if (videoMode) "stab" else "ois"
+            prefs.edit().putBoolean(key, !prefs.getBoolean(key, true)).apply()
+            cam.videoStab = prefs.getBoolean("stab", true); cam.photoOis = prefs.getBoolean("ois", true)
+            cam.refresh(); refreshChips()
         } }
         profChip = Chip(this, "").apply {
             setOnClickListener { nextProfile() }
@@ -646,9 +649,10 @@ class MainActivity : Activity() {
         bktChip.on = bkt
         bktChip.visibility = if (videoMode) View.GONE else View.VISIBLE
         snapChip.visibility = if (videoMode) View.VISIBLE else View.GONE
-        for (c in listOf(vqChip, stabChip, micChip)) c.visibility = snapChip.visibility
+        for (c in listOf(vqChip, micChip)) c.visibility = snapChip.visibility
+        stabChip.visibility = View.VISIBLE
         vqChip.text = when (settings.videoQuality) { 0 -> "4K\n30"; 1 -> if (cam.module.has60) "1080\n60" else "1080\n30"; else -> "1080\n30" }
-        stabChip.on = prefs.getBoolean("stab", true)
+        stabChip.on = prefs.getBoolean(if (videoMode) "stab" else "ois", true)
         micChip.on = prefs.getBoolean("mic", true)
         meterChip.visibility = if (videoMode) View.GONE else View.VISIBLE
         profChip.visibility = if (videoMode) View.GONE else View.VISIBLE

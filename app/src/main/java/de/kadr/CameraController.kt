@@ -111,6 +111,8 @@ class CameraController(private val ctx: Context) {
     /** pinch zoom on top of the module crop; JPG and video only (a DNG always holds the full sensor) */
     @Volatile var userZoom = 1f
     @Volatile var videoStab = true
+    /** optical stabilisation for photos; off helps only on a tripod */
+    @Volatile var photoOis = true
     private var recSurface: Surface? = null
     private var recorder: android.media.MediaRecorder? = null
     private var recPfd: android.os.ParcelFileDescriptor? = null
@@ -322,7 +324,8 @@ class CameraController(private val ctx: Context) {
         if (Build.VERSION.SDK_INT >= 30) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, (module.zoom * userZoom).coerceIn(1f, max(1f, module.zoomMax)))
         val ois = module.chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
         if (ois != null && ois.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
-            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                if (videoMode || photoOis) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
     }
 
     private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
