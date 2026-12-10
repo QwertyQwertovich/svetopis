@@ -853,17 +853,21 @@ class MainActivity : Activity() {
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
 
-    /** typical angular speed of the hand over the last 0.6 s (rad/s), null without gyro */
+    /**
+     * Typical angular speed of the hand (rad/s), null without gyro: the median over 1.2 … 0.4 s before now,
+     * so the jolt of pressing the button does not count.
+     */
     private fun handRate(): Double? = synchronized(gyT) {
-        val now = gyT[(gyN - 1 + gyT.size) % gyT.size]
         if (gyN < 20) return null
-        var s2 = 0.0; var n = 0
+        val now = gyT[(gyN - 1 + gyT.size) % gyT.size]
+        val v = ArrayList<Float>()
         for (k in 0 until min(gyN, gyT.size)) {
             val i = (gyN - 1 - k + gyT.size * 2) % gyT.size
-            if (gyT[i] < now - 600_000_000L) break
-            s2 += gyW[i].toDouble() * gyW[i]; n++
+            val t = gyT[i]
+            if (t < now - 1_200_000_000L) break
+            if (t <= now - 400_000_000L) v += gyW[i]
         }
-        if (n < 10) null else sqrt(s2 / n)
+        if (v.size < 10) null else { v.sort(); v[v.size / 2].toDouble() }
     }
 
     /** signed turn about the phone's Z axis (= the lens axis) from t0 to t1, radians; null without samples */
@@ -1104,8 +1108,10 @@ class MainActivity : Activity() {
         val pixAngle = 34.6 / eq / m.activeArray.width()
         val ois = m.chars.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
             ?.contains(android.hardware.camera2.CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true && prefs.getBoolean("ois", true)
-        val safe = if (rate != null) (1.2 * pixAngle * (if (ois) 3.0 else 1.0) / max(rate, 0.003)).coerceIn(1 / 125.0, 1 / 8.0)
+        val sharpT = if (rate != null) (2.0 * pixAngle * (if (ois) 3.0 else 1.0) / max(rate, 0.003)).coerceIn(1 / 125.0, 1 / 8.0)
             else (1.5 / eq).coerceIn(1 / 60.0, 1 / 20.0)
+        // light matters too: with few frames allowed, rather a little more blur than a lot more noise (up to 2x)
+        val safe = min(max(sharpT, t / (STACK_MAX - 8)), sharpT * 2).coerceAtMost(1 / 4.0)
         val setN = prefs.getInt("stackN", 0); val setT = prefs.getFloat("stackT", 0f).toDouble()
         if (setN == 0 && setT == 0.0 && t <= safe * 1.25) return null
         val tf0 = if (setT > 0) setT else min(safe, t / max(setN, 1))

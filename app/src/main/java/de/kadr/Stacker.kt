@@ -168,7 +168,8 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         val pyr = pyramid()
         // compare like with like: brighten the short frame's luma for the search
         for (l in pyr) for (k in l.indices) l[k] = min((l[k] * gain).toInt(), 4 * white.toInt())
-        val (fx, fy) = flowFor(ref, pyr, roll)
+        // a short frame's brightened luma is a poor judge of the turn direction: only use one already known
+        val (fx, fy) = flowFor(ref, pyr, if (rollSign != 0) roll else 0.0)
         val q0 = ref[0]
         val bSum = black.sum()
         val near = black.average().toFloat() + 0.5f * range
@@ -184,6 +185,8 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
                 ch[c] = if (raw >= white - 2) range * headroom else (raw - black[c]) * gain; lum += ch[c]
             }
             var wt = 1f
+            // the reference clips here, so the true value is at least near white: a darker short cell is misplaced
+            if (rm >= clip && lum < 4f * 0.85f * range) return@forEachSample
             if (rm < clip) {                                    // reference still valid there: weigh down what moved
                 val a = q0[qy * qw + qx] - bSum
                 val xn = (max(a, 0f) / 4f / range).toDouble()
