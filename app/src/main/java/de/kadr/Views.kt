@@ -27,6 +27,19 @@ class OverlayView(ctx: Context) : View(ctx) {
     var spotMode = false
     var uiRotation = 0; set(v) { field = v; invalidate() }
     private var flashUntil = 0L
+    /** a shot is being taken or saved: spinning ring in the middle, optional text inside (stack progress) */
+    private var busy = false
+    private var busyText: String? = null
+    private var busySince = 0L
+    fun setBusy(on: Boolean, text: String?) {
+        if (on && !busy) busySince = System.currentTimeMillis()
+        if (on != busy || text != busyText) { busy = on; busyText = text; invalidate() }
+    }
+    private val ringBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000 }
+    private val ringTrack = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x44FFFFFF }
+    private val ringArc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFFC94A.toInt(); strokeCap = Paint.Cap.ROUND }
+    private val ringText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD }
+    private val ringRect = RectF()
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0x66FFFFFF; strokeWidth = ctx.dp(1f)
@@ -44,6 +57,27 @@ class OverlayView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        drawContent(c, w, h)
+        if (busy) {
+            val cx = w / 2; val cy = h / 2; val r = context.dp(30f)
+            val sw = context.dp(4f)
+            ringTrack.strokeWidth = sw; ringArc.strokeWidth = sw
+            c.drawCircle(cx, cy, r + sw, ringBg)
+            c.drawCircle(cx, cy, r, ringTrack)
+            ringRect.set(cx - r, cy - r, cx + r, cy + r)
+            val t = (System.currentTimeMillis() - busySince) % 1100 / 1100f
+            c.drawArc(ringRect, t * 360f - 90f, 100f, false, ringArc)
+            busyText?.let { s ->
+                ringText.textSize = context.dp(if (s.length > 4) 13f else 15f)
+                c.save(); c.rotate(-uiRotation.toFloat(), cx, cy)
+                c.drawText(s, cx, cy - (ringText.descent() + ringText.ascent()) / 2, ringText)
+                c.restore()
+            }
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private fun drawContent(c: Canvas, w: Float, h: Float) {
         if (grid) {
             for (i in 1..2) {
                 c.drawLine(w * i / 3, 0f, w * i / 3, h, gridPaint)

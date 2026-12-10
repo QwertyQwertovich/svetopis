@@ -954,6 +954,8 @@ class MainActivity : Activity() {
         if (abs(offStops) >= 0.3) sb.append("   ").append(if (offStops > 0) getString(R.string.dark) + " " else getString(R.string.bright) + " ").append(Fmt3.ev(-offStops))
         if (aeLock) sb.append("   AE-L")
         val busy = cam.busy
+        val st = cam.stackTotal
+        overlay.setBusy(busy > 0, if (st > 0) { val got = cam.seriesCount.get(); if (got >= st) "…" else "${got + 1}/$st" } else null)
         if (shooting) sb.append("   ● ").append(cam.seriesCount.get())
         else if (busy > 0) sb.append("   ⏳").append(busy)
         readout.text = sb
@@ -1023,8 +1025,9 @@ class MainActivity : Activity() {
         val tf0 = if (setT > 0) setT else min(safe, t / max(setN, 1))
         val n = if (setN > 0) setN else ceil(t / tf0).toInt().coerceIn(2, STACK_MAX)
         val tf = if (setT > 0) setT else min(tf0, t / n).coerceAtLeast(m.tMin)
-        // all frames together should collect the light of the wanted exposure; ISO makes up the rest
-        var isoF = t * iso / (n * tf)
+        // every frame as bright as the wanted shot through real (analog) ISO: pushing low-ISO frames
+        // later by BaselineExposure lifts their read noise and the shadows get dirty
+        var isoF = t * iso / tf
         isoF = isoF.coerceIn(m.isoMin, m.isoRange.upper.toDouble())
         val extra = log2(t * iso / (tf * isoF)).coerceAtLeast(0.0)
         return Triple(Shot(tf, isoF), n, extra)

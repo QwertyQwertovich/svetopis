@@ -26,18 +26,18 @@ object DngFix {
     }
 
     /**
-     * For a merged (stacked) frame: black 0 / white 65535, extra BaselineExposure (the light the short
+     * For a merged (stacked) frame: black = pedestal / white 65535, extra BaselineExposure (the light the short
      * frames lacked) and a noise profile divided by the number of frames. All in place.
      */
-    fun setStacked(d: ByteArray, extraEv: Double, frames: Int) {
+    fun setStacked(d: ByteArray, extraEv: Double, frames: Int, black: Int = Stacker.PEDESTAL) {
         if (d.size < 16 || d[0] != 'I'.code.toByte()) return
         val b = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN)
         entry(b, 50714).takeIf { it > 0 }?.let { e ->               // BlackLevel
             val type = b.getShort(e + 2).toInt(); val cnt = b.getInt(e + 4)
             when (type) {
-                5 -> { val off = b.getInt(e + 8); for (k in 0 until cnt) { b.putInt(off + 8 * k, 0); b.putInt(off + 8 * k + 4, 1) } }
-                3 -> if (cnt <= 2) { b.putShort(e + 8, 0); b.putShort(e + 10, 0) } else { val off = b.getInt(e + 8); for (k in 0 until cnt) b.putShort(off + 2 * k, 0) }
-                4 -> if (cnt == 1) b.putInt(e + 8, 0) else { val off = b.getInt(e + 8); for (k in 0 until cnt) b.putInt(off + 4 * k, 0) }
+                5 -> { val off = b.getInt(e + 8); for (k in 0 until cnt) { b.putInt(off + 8 * k, black); b.putInt(off + 8 * k + 4, 1) } }
+                3 -> if (cnt <= 2) { b.putShort(e + 8, black.toShort()); b.putShort(e + 10, black.toShort()) } else { val off = b.getInt(e + 8); for (k in 0 until cnt) b.putShort(off + 2 * k, black.toShort()) }
+                4 -> if (cnt == 1) b.putInt(e + 8, black) else { val off = b.getInt(e + 8); for (k in 0 until cnt) b.putInt(off + 4 * k, black) }
             }
         }
         entry(b, 50717).takeIf { it > 0 }?.let { e ->               // WhiteLevel

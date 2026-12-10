@@ -657,6 +657,8 @@ class CameraController(private val ctx: Context) {
     private var stackThumb: android.graphics.Bitmap? = null
     private var stackGot = 0; private var stackFailed = 0
     @Volatile private var stackGen = 0
+    /** frames in the stack being shot, 0 when none */
+    @Volatile var stackTotal = 0
     /** (frames merged, frames shot) */
     var onStacked: ((Int, Int) -> Unit)? = null
 
@@ -671,6 +673,7 @@ class CameraController(private val ctx: Context) {
                 held.clear(); stacker = null; stackRef = null; stackGot = 0; stackFailed = 0; stackTag = base; stackThumb = null
             }
             stackChars = module.chars
+            seriesCount.set(0); stackTotal = n
             val list = (0 until n).mapNotNull { buildStill(frame, base.copy(first = it == 0), deviceRot) }
             inFlight.incrementAndGet()
             // never wait forever for a frame the camera dropped
@@ -729,6 +732,7 @@ class CameraController(private val ctx: Context) {
         val tag = stackTag ?: return
         if (stackGot + stackFailed < tag.stackN) return
         mergeHeld()
+        stackTotal = 0
         val st = stacker; val ref = stackRef; val chars = stackChars
         stacker = null; stackTag = null
         if (st == null || ref == null || chars == null) { done(); return }

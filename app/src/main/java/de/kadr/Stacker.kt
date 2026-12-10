@@ -198,14 +198,14 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         }
     }
 
-    /** average, scaled to 0..65535 over the sensor's own black..white */
+    /** average, scaled to PEDESTAL..65535 over the sensor's own black..white (noise below black is kept) */
     fun result(): ByteBuffer {
         val out = ByteBuffer.allocateDirect(w * h * 2).order(ByteOrder.LITTLE_ENDIAN)
-        val k = 65535f / range
+        val k = (65535f - PEDESTAL) / range
         for (y in 0 until h) for (x in 0 until w) {
             val i = y * w + x
             val c = cnt[(y / 2) * qw + x / 2].toInt()
-            val v = (acc[i] / c * k).roundToInt().coerceIn(0, 65535)
+            val v = (PEDESTAL + acc[i] / c * k).roundToInt().coerceIn(0, 65535)
             out.putShort(v.toShort())
         }
         out.rewind()
@@ -214,6 +214,8 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
 
     companion object {
         private const val LEVELS = 5; private const val TX = 8; private const val TY = 6
+        /** black level of the merged DNG */
+        const val PEDESTAL = 1024
 
         /** quick gradient energy of the centre of a RAW frame (2x2 cell sums, sparse) */
         fun sharpness(img: Image): Float {
