@@ -22,6 +22,7 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
     private val white: Float
     private val range: Float
     private val noiseS: Double; private val noiseO: Double
+    private val cfa = chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) ?: 0
 
     private val acc = FloatArray(w * h)
     /** summed weights per 2x2 cell (the reference counts 1) */
@@ -292,7 +293,7 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
      * Average, scaled to PEDESTAL..65535 over the sensor's own black..white divided by [headroom]
      * (HDR keeps the brightest parts above the old white). Bright cells blend into the short frames.
      */
-    fun result(): ByteBuffer {
+    fun result(denoise: Int = Denoise.OFF): ByteBuffer {
         val out = ByteBuffer.allocateDirect(w * h * 2).order(ByteOrder.LITTLE_ENDIAN)
         val k = (65535f - PEDESTAL) / (range * headroom)
         val s = accS
@@ -314,8 +315,11 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
                     v = v * (1 - wS) + s[i] / cs * wS
                 }
             }
-            out.putShort((PEDESTAL + v * k).roundToInt().coerceIn(0, 65535).toShort())
+            acc[i] = v
         }
+        // the merge left noise of about one frame divided by the frames used
+        Denoise.apply(acc, w, h, cfa, range, noiseS / max(used, 1), noiseO / max(used, 1), denoise)
+        for (i in 0 until w * h) out.putShort((PEDESTAL + acc[i] * k).roundToInt().coerceIn(0, 65535).toShort())
         out.rewind()
         return out
     }

@@ -227,4 +227,10 @@
     <string name="stack_frame_t">Exposición por fotograma</string>
     <string name="stack_manual_hint">Con un valor fijado, la serie se toma con cualquier exposición; el brillo se mantiene con ISO y BaselineExposure.</string>
     <string name="stack_hdr">HDR: luces de fotogramas cortos</string>
+    <string name="dn_title">Reducción de ruido (en el RAW unido)</string>
+    <string name="dn_colour">Color</string>
+    <string name="dn_luma">Color + luminancia</string>
+    <string name="dn_strong">Fuerte</string>
+    <string name="stack_auto_max">Auto: como máximo fotogramas</string>
+    <string name="stack_custom_hint">Fotogramas 2–100, o exposición como 1/20 o 0.5</string>
 </resources>

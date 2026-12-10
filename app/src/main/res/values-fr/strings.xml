@@ -227,4 +227,10 @@
     <string name="stack_frame_t">Pose d\'une image</string>
     <string name="stack_manual_hint">Avec une valeur fixée, la série est prise quelle que soit la pose ; la luminosité est conservée par l\'ISO et BaselineExposure.</string>
     <string name="stack_hdr">HDR : hautes lumières des images courtes</string>
+    <string name="dn_title">Réduction du bruit (dans le RAW fusionné)</string>
+    <string name="dn_colour">Couleur</string>
+    <string name="dn_luma">Couleur + luminance</string>
+    <string name="dn_strong">Fort</string>
+    <string name="stack_auto_max">Auto : images au plus</string>
+    <string name="stack_custom_hint">Images 2–100, ou une pose comme 1/20 ou 0.5</string>
 </resources>

@@ -227,4 +227,10 @@
     <string name="stack_frame_t">Belichtung pro Bild</string>
     <string name="stack_manual_hint">Ist ein Wert gesetzt, wird die Serie bei jeder Belichtungszeit aufgenommen; die Helligkeit halten ISO und BaselineExposure.</string>
     <string name="stack_hdr">HDR: Lichter aus kürzeren Bildern</string>
+    <string name="dn_title">Rauschminderung (im vereinten RAW)</string>
+    <string name="dn_colour">Farbe</string>
+    <string name="dn_luma">Farbe + Helligkeit</string>
+    <string name="dn_strong">Stark</string>
+    <string name="stack_auto_max">Auto: höchstens Bilder</string>
+    <string name="stack_custom_hint">Bilder 2–100 oder Belichtung wie 1/20 bzw. 0.5</string>
 </resources>

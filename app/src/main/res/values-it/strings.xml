@@ -227,4 +227,10 @@
     <string name="stack_frame_t">Tempo per fotogramma</string>
     <string name="stack_manual_hint">Con un valore impostato la serie viene scattata con qualsiasi tempo; la luminosità è mantenuta da ISO e BaselineExposure.</string>
     <string name="stack_hdr">HDR: alte luci da fotogrammi brevi</string>
+    <string name="dn_title">Riduzione rumore (nel RAW unito)</string>
+    <string name="dn_colour">Colore</string>
+    <string name="dn_luma">Colore + luminanza</string>
+    <string name="dn_strong">Forte</string>
+    <string name="stack_auto_max">Auto: al massimo fotogrammi</string>
+    <string name="stack_custom_hint">Fotogrammi 2–100, o tempo come 1/20 o 0.5</string>
 </resources>

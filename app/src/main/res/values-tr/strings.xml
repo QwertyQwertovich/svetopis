@@ -227,4 +227,10 @@
     <string name="stack_frame_t">Kare başına enstantane</string>
     <string name="stack_manual_hint">Bir değer ayarlanınca seri her enstantanede çekilir; parlaklık ISO ve BaselineExposure ile korunur.</string>
     <string name="stack_hdr">HDR: parlak alanlar kısa karelerden</string>
+    <string name="dn_title">Gürültü azaltma (birleşik RAW)</string>
+    <string name="dn_colour">Renk</string>
+    <string name="dn_luma">Renk + parlaklık</string>
+    <string name="dn_strong">Güçlü</string>
+    <string name="stack_auto_max">Otomatik: en fazla kare</string>
+    <string name="stack_custom_hint">Kare 2–100 ya da 1/20 veya 0.5 gibi enstantane</string>
 </resources>

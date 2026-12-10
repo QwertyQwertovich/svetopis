@@ -71,7 +71,7 @@ class Module(
 data class Shot(val t: Double, val iso: Double)
 
 /** most frames in one handheld stack (merged as they come) */
-const val STACK_MAX = 32
+const val STACK_MAX = 100
 /** RAW frames the reader holds at once while the merge catches up */
 const val STACK_BUF = 14
 /** the reference is the steadiest of this many first frames */
@@ -476,7 +476,9 @@ class CameraController(private val ctx: Context) {
         /** this frame is this many times darker than a normal one (HDR short frame) */
         val stackGain: Float = 1f,
         /** largest stackGain in the series: headroom kept above white in the merged DNG */
-        val stackHdr: Float = 1f)
+        val stackHdr: Float = 1f,
+        /** Denoise level for the merged frame */
+        val stackDn: Int = 0)
     private class Pending(val tag: Tag) { var result: TotalCaptureResult? = null; var rawDone = false; var jpegDone = false; @Volatile var thumb: android.graphics.Bitmap? = null }
 
     private fun finish(ts: Long, p: Pending) {
@@ -691,12 +693,12 @@ class CameraController(private val ctx: Context) {
      * n short RAW frames, aligned and merged into one DNG as they arrive; extraEv = light they lack against the
      * wanted exposure. [nShort] extra frames [shortGain] times darker (HDR, for the highlights); 0 for a plain stack.
      */
-    fun captureStack(frame: Shot, n: Int, extraEv: Double, fmt: Fmt, deviceRot: Int, nShort: Int = 0, shortGain: Float = 1f) {
+    fun captureStack(frame: Shot, n: Int, extraEv: Double, fmt: Fmt, deviceRot: Int, nShort: Int = 0, shortGain: Float = 1f, denoise: Int = 0) {
         handler.post {
             if (session == null || rawReader == null) return@post
             val total = n + nShort
             val hdr = if (nShort > 0) shortGain else 1f
-            val base = makeTag(Fmt.RAW, deviceRot, true).copy(raw = true, jpeg = false, stackN = total, stackEv = extraEv, stackFmt = fmt, stackHdr = hdr)
+            val base = makeTag(Fmt.RAW, deviceRot, true).copy(raw = true, jpeg = false, stackN = total, stackEv = extraEv, stackFmt = fmt, stackHdr = hdr, stackDn = denoise)
             stackExec.execute {
                 for (h in pendingNormals + pendingShorts) runCatching { h.img.close() }
                 pendingNormals.clear(); pendingShorts.clear()
@@ -822,7 +824,7 @@ class CameraController(private val ctx: Context) {
         stacker = null; stackTag = null
         if (st == null || ref == null || chars == null) { done(); return }
         try {
-            val buf = st.result()
+            val buf = st.result(tag.stackDn)
             val dng = DngCreator(chars, ref)
             dng.setOrientation(tag.exifOrientation)
             stackThumb?.let { runCatching { dng.setThumbnail(it) } }

@@ -227,4 +227,10 @@
     <string name="stack_frame_t">Shutter of one frame</string>
     <string name="stack_manual_hint">With a value set, the series is shot even when the shutter is short; brightness is kept by ISO and BaselineExposure.</string>
     <string name="stack_hdr">HDR: bright parts from shorter frames</string>
+    <string name="dn_title">Noise reduction (in the merged RAW)</string>
+    <string name="dn_colour">Colour</string>
+    <string name="dn_luma">Colour + luma</string>
+    <string name="dn_strong">Strong</string>
+    <string name="stack_auto_max">Auto mode: at most frames</string>
+    <string name="stack_custom_hint">Frames 2–100, or a shutter like 1/20 or 0.5</string>
 </resources>

@@ -227,4 +227,10 @@
     <string name="stack_frame_t">Выдержка одного кадра</string>
     <string name="stack_manual_hint">Если задано вручную, серия снимается при любой выдержке; яркость сохраняется через ISO и BaselineExposure.</string>
     <string name="stack_hdr">HDR: света из коротких кадров</string>
+    <string name="dn_title">Шумодав (в склеенном RAW)</string>
+    <string name="dn_colour">Цвет</string>
+    <string name="dn_luma">Цвет + яркость</string>
+    <string name="dn_strong">Сильно</string>
+    <string name="stack_auto_max">Авто: не больше кадров</string>
+    <string name="stack_custom_hint">Кадров 2–100 или выдержка вида 1/20 либо 0.5</string>
 </resources>

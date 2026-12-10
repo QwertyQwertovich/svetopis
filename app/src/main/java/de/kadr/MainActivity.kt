@@ -1093,7 +1093,7 @@ class MainActivity : Activity() {
         if (!prefs.getBoolean("stackHdr", true) || hdrStops == 0) return this
         // the plan's own frames may be darker or brighter than the shot the meter assumed
         val stops = hdrStops
-        val ns = min(max(2, n / 4), STACK_MAX - n).coerceAtLeast(0)
+        val ns = min(max(2, n / 4), 16).coerceAtLeast(0)
         return if (ns == 0) this else copy(nShort = ns, gain = (1 shl stops).toFloat())
     }
 
@@ -1117,7 +1117,8 @@ class MainActivity : Activity() {
         val setN = prefs.getInt("stackN", 0); val setT = prefs.getFloat("stackT", 0f).toDouble()
         if (setN == 0 && setT == 0.0 && t <= safe * 1.25) return null
         val tf0 = if (setT > 0) setT else min(safe, t / max(setN, 1))
-        val n = if (setN > 0) setN else ceil(t / tf0).toInt().coerceIn(2, STACK_MAX - 8) // room for HDR frames
+        val autoMax = prefs.getInt("stackAutoMax", 24)
+        val n = if (setN > 0) setN else ceil(t / tf0).toInt().coerceIn(2, autoMax)
         val tf = if (setT > 0) setT else min(tf0, t / n).coerceAtLeast(m.tMin)
         // every frame as bright as the wanted shot through real (analog) ISO: pushing low-ISO frames
         // later by BaselineExposure lifts their read noise and the shadows get dirty
@@ -1129,12 +1130,17 @@ class MainActivity : Activity() {
 
     private fun askStack() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(18f), dpi(8f), dpi(18f), 0) }
-        fun row(title: String, labels: List<String>, sel: Int, pick: (Int) -> Unit) {
+        /** a row of choices; the last chip of a row with [custom] asks for any value and shows it */
+        fun row(title: String, labels: List<String>, sel: Int, custom: ((Chip) -> Unit)? = null, pick: (Int) -> Unit) {
             col.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 15f; setPadding(0, dpi(10f), 0, dpi(6f)) })
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val chips = labels.mapIndexed { i, l -> Chip(this, l).apply { textSize = 13f; on = i == sel } }
             chips.forEachIndexed { i, c ->
-                c.setOnClickListener { chips.forEachIndexed { j, o -> o.on = j == i }; pick(i) }
+                c.setOnClickListener {
+                    if (custom != null && i == chips.size - 1) custom(c)
+                    chips.forEachIndexed { j, o -> o.on = j == i }
+                    if (custom == null || i < chips.size - 1) pick(i)
+                }
                 r.addView(c, LinearLayout.LayoutParams(-2, dpi(36f)).apply { rightMargin = dpi(6f) })
             }
             col.addView(HorizontalScrollView(this).apply {
@@ -1142,28 +1148,51 @@ class MainActivity : Activity() {
                 post { chips.getOrNull(sel)?.let { c -> smoothScrollTo(max(0, c.left - dpi(20f)), 0) } }
             })
         }
-        val ns = listOf(0, 4, 8, 12, 16, 24, 32)
-        val ts = listOf(0.0, 1 / 10.0, 1 / 15.0, 1 / 20.0, 1 / 30.0, 1 / 60.0, 1 / 125.0)
+        fun ask(chip: Chip, initial: String, parse: (String) -> String?) {
+            val input = EditText(this).apply { setText(initial); hint = getString(R.string.stack_custom_hint); setSelection(text.length) }
+            android.app.AlertDialog.Builder(this).setMessage(getString(R.string.stack_custom_hint)).setView(input)
+                .setPositiveButton("OK") { _, _ -> parse(input.text.toString().trim())?.let { chip.text = it } }
+                .setNegativeButton(getString(R.string.cancel), null).show()
+        }
         val auto = getString(R.string.auto)
-        row(getString(R.string.stack_frames), ns.map { if (it == 0) auto else "$it" }, ns.indexOf(prefs.getInt("stackN", 0)).coerceAtLeast(0)) {
+        // frames
+        val ns = listOf(0, 8, 16, 32, 64, 100)
+        val curN = prefs.getInt("stackN", 0)
+        val nSel = ns.indexOf(curN).let { if (it >= 0) it else ns.size }
+        row(getString(R.string.stack_frames), ns.map { if (it == 0) auto else "$it" } + (if (nSel == ns.size) "$curN" else "…"), nSel,
+            custom = { c -> ask(c, if (curN > 0) "$curN" else "") { t -> t.toIntOrNull()?.coerceIn(2, STACK_MAX)?.also { prefs.edit().putInt("stackN", it).apply() }?.toString() } }) {
             prefs.edit().putInt("stackN", ns[it]).apply()
         }
+        // shutter of one frame
+        val ts = listOf(0.0, 1 / 8.0, 1 / 15.0, 1 / 30.0, 1 / 60.0, 1 / 125.0)
         val curT = prefs.getFloat("stackT", 0f).toDouble()
-        row(getString(R.string.stack_frame_t), ts.map { if (it == 0.0) auto else Fmt3.shutter(it) }, ts.indexOfFirst { abs(it - curT) < 1e-4 }.coerceAtLeast(0)) {
+        val tSel = ts.indexOfFirst { abs(it - curT) < 1e-4 }.let { if (it >= 0) it else ts.size }
+        row(getString(R.string.stack_frame_t), ts.map { if (it == 0.0) auto else Fmt3.shutter(it) } + (if (tSel == ts.size) Fmt3.shutter(curT) else "…"), tSel,
+            custom = { c -> ask(c, if (curT > 0) Fmt3.shutter(curT) else "1/20") { t ->
+                val v = if (t.startsWith("1/")) t.removePrefix("1/").toDoubleOrNull()?.takeIf { it > 0 }?.let { 1 / it } else t.replace(',', '.').toDoubleOrNull()
+                v?.coerceIn(cam.module.tMin, 30.0)?.also { prefs.edit().putFloat("stackT", it.toFloat()).apply() }?.let { Fmt3.shutter(it) }
+            } }) {
             prefs.edit().putFloat("stackT", ts[it].toFloat()).apply()
+        }
+        // limit for the automatic choice
+        val am = listOf(16, 24, 48, 100)
+        row(getString(R.string.stack_auto_max), am.map { "$it" }, am.indexOf(prefs.getInt("stackAutoMax", 24)).coerceAtLeast(0)) {
+            prefs.edit().putInt("stackAutoMax", am[it]).apply()
         }
         row(getString(R.string.stack_hdr), listOf(auto, getString(R.string.off)), if (prefs.getBoolean("stackHdr", true)) 0 else 1) {
             prefs.edit().putBoolean("stackHdr", it == 0).apply()
         }
+        row(getString(R.string.dn_title), listOf(getString(R.string.off), getString(R.string.dn_colour), getString(R.string.dn_luma), getString(R.string.dn_strong)),
+            prefs.getInt("stackDn", Denoise.COLOUR)) { prefs.edit().putInt("stackDn", it).apply() }
         col.addView(TextView(this).apply { text = getString(R.string.stack_manual_hint); setTextColor(0xFF999999.toInt()); textSize = 12f; setPadding(0, dpi(10f), 0, 0) })
-        android.app.AlertDialog.Builder(this).setTitle(getString(R.string.stack_short)).setView(col)
+        android.app.AlertDialog.Builder(this).setTitle(getString(R.string.stack_short)).setView(ScrollView(this).apply { addView(col) })
             .setPositiveButton("OK") { _, _ -> prefs.edit().putBoolean("stack", true).apply(); refreshChips() }.show()
     }
 
     private fun fire() {
         if (!prefs.getBoolean("bkt", false) && prefs.getBoolean("stack", false) && cam.rawAvailable) stackPlan()?.let { p ->
             Toast.makeText(this, getString(R.string.stack_hold, p.n + p.nShort) + if (p.nShort > 0) " · HDR" else "", Toast.LENGTH_SHORT).show()
-            cam.captureStack(p.frame, p.n, p.extra, fmt, deviceRot, p.nShort, p.gain)
+            cam.captureStack(p.frame, p.n, p.extra, fmt, deviceRot, p.nShort, p.gain, prefs.getInt("stackDn", Denoise.COLOUR))
             return
         }
         if (prefs.getBoolean("bkt", false))

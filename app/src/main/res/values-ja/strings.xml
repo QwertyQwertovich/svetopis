@@ -227,4 +227,10 @@
     <string name="stack_frame_t">1枚のシャッター</string>
     <string name="stack_manual_hint">値を設定すると、どのシャッターでも連写します。明るさは ISO と BaselineExposure で保たれます。</string>
     <string name="stack_hdr">HDR：明部を短い露光から</string>
+    <string name="dn_title">ノイズ低減（合成RAW）</string>
+    <string name="dn_colour">色</string>
+    <string name="dn_luma">色 + 輝度</string>
+    <string name="dn_strong">強</string>
+    <string name="stack_auto_max">自動：最大枚数</string>
+    <string name="stack_custom_hint">枚数 2–100、またはシャッター 1/20・0.5 など</string>
 </resources>

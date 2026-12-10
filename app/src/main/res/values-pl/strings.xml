@@ -227,4 +227,10 @@
     <string name="stack_frame_t">Czas jednej klatki</string>
     <string name="stack_manual_hint">Po ustawieniu wartości seria jest robiona przy każdym czasie; jasność utrzymują ISO i BaselineExposure.</string>
     <string name="stack_hdr">HDR: światła z krótszych klatek</string>
+    <string name="dn_title">Odszumianie (w połączonym RAW)</string>
+    <string name="dn_colour">Kolor</string>
+    <string name="dn_luma">Kolor + jasność</string>
+    <string name="dn_strong">Mocno</string>
+    <string name="stack_auto_max">Auto: najwyżej klatek</string>
+    <string name="stack_custom_hint">Klatki 2–100 lub czas jak 1/20 albo 0.5</string>
 </resources>

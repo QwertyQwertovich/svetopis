@@ -227,4 +227,10 @@
     <string name="stack_frame_t">单帧快门</string>
     <string name="stack_manual_hint">手动设置后，任何快门都会拍摄连拍；亮度由 ISO 和 BaselineExposure 保持。</string>
     <string name="stack_hdr">HDR：高光取自短曝光帧</string>
+    <string name="dn_title">降噪（合成 RAW 中）</string>
+    <string name="dn_colour">色彩</string>
+    <string name="dn_luma">色彩 + 亮度</string>
+    <string name="dn_strong">强</string>
+    <string name="stack_auto_max">自动：最多帧数</string>
+    <string name="stack_custom_hint">帧数 2–100，或快门如 1/20、0.5</string>
 </resources>
