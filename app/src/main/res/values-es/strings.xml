@@ -226,4 +226,5 @@
     <string name="stack_frames">Fotogramas</string>
     <string name="stack_frame_t">Exposición por fotograma</string>
     <string name="stack_manual_hint">Con un valor fijado, la serie se toma con cualquier exposición; el brillo se mantiene con ISO y BaselineExposure.</string>
+    <string name="stack_hdr">HDR: luces de fotogramas cortos</string>
 </resources>

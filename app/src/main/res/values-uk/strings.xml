@@ -226,4 +226,5 @@
     <string name="stack_frames">Кадрів</string>
     <string name="stack_frame_t">Витримка одного кадру</string>
     <string name="stack_manual_hint">Якщо задано вручну, серія знімається за будь-якої витримки; яскравість зберігається через ISO і BaselineExposure.</string>
+    <string name="stack_hdr">HDR: світлі ділянки з коротких кадрів</string>
 </resources>

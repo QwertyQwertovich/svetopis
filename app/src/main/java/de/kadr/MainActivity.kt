@@ -126,6 +126,7 @@ class MainActivity : Activity() {
         cam.onShutter = { if (settings.sound) sound.play(MediaActionSound.SHUTTER_CLICK); overlay.flash() }
         cam.thumbProvider = { if (texture.isAvailable) texture.getBitmap(192, 256) else null }
         cam.onSaved = { uri, raw, bytes -> onSaved(uri, raw, bytes) }
+        cam.shakeOf = { a, b -> shakeBetween(a, b) }
         cam.onStacked = { used, n -> loadLastThumb(); Toast.makeText(this, getString(R.string.stack_done, used, n), Toast.LENGTH_SHORT).show(); updateReadout() }
         cam.onVideoSaved = { Toast.makeText(this, getString(R.string.video_saved), Toast.LENGTH_SHORT).show(); loadLastThumb() }
         val need = ArrayList<String>()
@@ -170,6 +171,7 @@ class MainActivity : Activity() {
         sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
             sensors.registerListener(compass, it, SensorManager.SENSOR_DELAY_UI)
         }
+        sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sensors.registerListener(gyro, it, 5000) }
         orient.enable()
         if (texture.isAvailable) openCamera()
         ui.post(meterLoop)
@@ -180,6 +182,7 @@ class MainActivity : Activity() {
         saveShooting()
         sensors.unregisterListener(gravity)
         sensors.unregisterListener(compass)
+        sensors.unregisterListener(gyro)
         stopLocation()
         orient.disable()
         ui.removeCallbacks(meterLoop)
@@ -834,6 +837,33 @@ class MainActivity : Activity() {
     }
 
     private var lastFrameTs = 0L
+    /** share of the metering frame at white: decides HDR frames in a stack */
+    private var lastClip = 0f
+    /** stops the brightest part of the planned shot lies above white (0 = nothing clips) */
+    private var hdrStops = 0
+
+    // gyro ring buffer: angular speed by sensor timestamp (same clock as camera frames)
+    private val gyT = LongArray(1024); private val gyW = FloatArray(1024); private var gyN = 0
+    private val gyro = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
+            synchronized(gyT) { val i = gyN % gyT.size; gyT[i] = e.timestamp; gyW[i] = sqrt(x * x + y * y + z * z); gyN++ }
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
+
+    /** radians turned between two timestamps; null when the gyro has no samples there */
+    private fun shakeBetween(t0: Long, t1: Long): Double? = synchronized(gyT) {
+        var sum = 0.0; var n = 0
+        val count = min(gyN, gyT.size)
+        for (k in 0 until count) {
+            val i = (gyN - 1 - k + gyT.size * 2) % gyT.size
+            val t = gyT[i]
+            if (t < t0 - 5_000_000) break
+            if (t <= t1 + 5_000_000) { sum += gyW[i]; n++ }
+        }
+        if (n < 2) null else sum / n * (t1 - t0) / 1e9
+    }
     private val METER_MAX = 0.42
     /** stops of EV the meter cannot show in the preview; they go onto the shot only */
     private fun extraEv() = max(0.0, log2(0.18 * 2.0.pow(ev) / METER_MAX))
@@ -874,6 +904,15 @@ class MainActivity : Activity() {
             }
         }
         hist.clipHigh = hi > w * h / 100; hist.clipLow = lo > w * h / 50
+        // how much the planned shot would clip: the preview may run darker than the shot (EV beyond the meter, caps)
+        run {
+            val ratio = (shot.t * shot.iso) / max(prev.t * prev.iso, 1e-9)
+            val total = w * h; var acc = 0; var bin = 63
+            while (bin > 0 && acc + l[bin] < total / 500) { acc += l[bin]; bin-- }     // brightest 0.2 %
+            val top = lin[(bin * 4 + 2).coerceIn(0, 255)] * ratio * (if (hi > total / 200) 2.0 else 1.0)
+            hdrStops = if (top <= 0.9) 0 else ceil(log2(top / 0.9)).toInt().coerceIn(1, 3)
+            lastClip = hi.toFloat() / total
+        }
         if (hist.visibility == View.VISIBLE) hist.invalidate()
         if (aeLock || sw <= 0) { updateReadout(); return }
         val meas = max(sy / sw, 0.0005)
@@ -1014,8 +1053,19 @@ class MainActivity : Activity() {
         } else fire()
     }
 
+    private data class StackPlan(val frame: Shot, val n: Int, val extra: Double, val nShort: Int = 0, val gain: Float = 1f)
+
+    /** HDR: when the scene clips, add shorter frames for the highlights, more stops the more it clips */
+    private fun StackPlan.withHdr(): StackPlan {
+        if (!prefs.getBoolean("stackHdr", true) || hdrStops == 0) return this
+        // the plan's own frames may be darker or brighter than the shot the meter assumed
+        val stops = hdrStops
+        val ns = min(max(2, n / 3), STACK_MAX - n).coerceAtLeast(0)
+        return if (ns == 0) this else copy(nShort = ns, gain = (1 shl stops).toFloat())
+    }
+
     /** frames for a handheld stack, or null when the shutter is short enough for one frame */
-    private fun stackPlan(): Triple<Shot, Int, Double>? {
+    private fun stackPlan(): StackPlan? {
         val m = cam.module
         val t = shot.t; val iso = shot.iso
         val eq = (m.eqFocal * cam.userZoom).coerceAtLeast(10f)
@@ -1023,14 +1073,14 @@ class MainActivity : Activity() {
         val setN = prefs.getInt("stackN", 0); val setT = prefs.getFloat("stackT", 0f).toDouble()
         if (setN == 0 && setT == 0.0 && t <= safe * 1.25) return null
         val tf0 = if (setT > 0) setT else min(safe, t / max(setN, 1))
-        val n = if (setN > 0) setN else ceil(t / tf0).toInt().coerceIn(2, STACK_MAX)
+        val n = if (setN > 0) setN else ceil(t / tf0).toInt().coerceIn(2, STACK_MAX - 4) // room for HDR frames
         val tf = if (setT > 0) setT else min(tf0, t / n).coerceAtLeast(m.tMin)
         // every frame as bright as the wanted shot through real (analog) ISO: pushing low-ISO frames
         // later by BaselineExposure lifts their read noise and the shadows get dirty
         var isoF = t * iso / tf
         isoF = isoF.coerceIn(m.isoMin, m.isoRange.upper.toDouble())
         val extra = log2(t * iso / (tf * isoF)).coerceAtLeast(0.0)
-        return Triple(Shot(tf, isoF), n, extra)
+        return StackPlan(Shot(tf, isoF), n, extra).withHdr()
     }
 
     private fun askStack() {
@@ -1043,7 +1093,10 @@ class MainActivity : Activity() {
                 c.setOnClickListener { chips.forEachIndexed { j, o -> o.on = j == i }; pick(i) }
                 r.addView(c, LinearLayout.LayoutParams(-2, dpi(36f)).apply { rightMargin = dpi(6f) })
             }
-            col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(r) })
+            col.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false; addView(r)
+                post { chips.getOrNull(sel)?.let { c -> smoothScrollTo(max(0, c.left - dpi(20f)), 0) } }
+            })
         }
         val ns = listOf(0, 4, 6, 8, 12, 16)
         val ts = listOf(0.0, 1 / 10.0, 1 / 15.0, 1 / 20.0, 1 / 30.0, 1 / 60.0, 1 / 125.0)
@@ -1055,15 +1108,18 @@ class MainActivity : Activity() {
         row(getString(R.string.stack_frame_t), ts.map { if (it == 0.0) auto else Fmt3.shutter(it) }, ts.indexOfFirst { abs(it - curT) < 1e-4 }.coerceAtLeast(0)) {
             prefs.edit().putFloat("stackT", ts[it].toFloat()).apply()
         }
+        row(getString(R.string.stack_hdr), listOf(auto, getString(R.string.off)), if (prefs.getBoolean("stackHdr", true)) 0 else 1) {
+            prefs.edit().putBoolean("stackHdr", it == 0).apply()
+        }
         col.addView(TextView(this).apply { text = getString(R.string.stack_manual_hint); setTextColor(0xFF999999.toInt()); textSize = 12f; setPadding(0, dpi(10f), 0, 0) })
         android.app.AlertDialog.Builder(this).setTitle(getString(R.string.stack_short)).setView(col)
             .setPositiveButton("OK") { _, _ -> prefs.edit().putBoolean("stack", true).apply(); refreshChips() }.show()
     }
 
     private fun fire() {
-        if (!prefs.getBoolean("bkt", false) && prefs.getBoolean("stack", false) && cam.rawAvailable) stackPlan()?.let { (frame, n, extra) ->
-            Toast.makeText(this, getString(R.string.stack_hold, n), Toast.LENGTH_SHORT).show()
-            cam.captureStack(frame, n, extra, fmt, deviceRot)
+        if (!prefs.getBoolean("bkt", false) && prefs.getBoolean("stack", false) && cam.rawAvailable) stackPlan()?.let { p ->
+            Toast.makeText(this, getString(R.string.stack_hold, p.n + p.nShort) + if (p.nShort > 0) " · HDR" else "", Toast.LENGTH_SHORT).show()
+            cam.captureStack(p.frame, p.n, p.extra, fmt, deviceRot, p.nShort, p.gain)
             return
         }
         if (prefs.getBoolean("bkt", false))

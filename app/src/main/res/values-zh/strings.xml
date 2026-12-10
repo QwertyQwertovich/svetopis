@@ -226,4 +226,5 @@
     <string name="stack_frames">帧数</string>
     <string name="stack_frame_t">单帧快门</string>
     <string name="stack_manual_hint">手动设置后，任何快门都会拍摄连拍；亮度由 ISO 和 BaselineExposure 保持。</string>
+    <string name="stack_hdr">HDR：高光取自短曝光帧</string>
 </resources>

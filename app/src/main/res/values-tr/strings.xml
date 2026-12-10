@@ -226,4 +226,5 @@
     <string name="stack_frames">Kare</string>
     <string name="stack_frame_t">Kare başına enstantane</string>
     <string name="stack_manual_hint">Bir değer ayarlanınca seri her enstantanede çekilir; parlaklık ISO ve BaselineExposure ile korunur.</string>
+    <string name="stack_hdr">HDR: parlak alanlar kısa karelerden</string>
 </resources>

@@ -226,4 +226,5 @@
     <string name="stack_frames">Fotogrammi</string>
     <string name="stack_frame_t">Tempo per fotogramma</string>
     <string name="stack_manual_hint">Con un valore impostato la serie viene scattata con qualsiasi tempo; la luminosità è mantenuta da ISO e BaselineExposure.</string>
+    <string name="stack_hdr">HDR: alte luci da fotogrammi brevi</string>
 </resources>

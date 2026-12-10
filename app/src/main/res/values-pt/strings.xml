@@ -226,4 +226,5 @@
     <string name="stack_frames">Quadros</string>
     <string name="stack_frame_t">Exposição por quadro</string>
     <string name="stack_manual_hint">Com um valor definido, a série é feita com qualquer exposição; o brilho é mantido por ISO e BaselineExposure.</string>
+    <string name="stack_hdr">HDR: altas luzes de quadros curtos</string>
 </resources>

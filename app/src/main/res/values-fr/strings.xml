@@ -226,4 +226,5 @@
     <string name="stack_frames">Images</string>
     <string name="stack_frame_t">Pose d\'une image</string>
     <string name="stack_manual_hint">Avec une valeur fixée, la série est prise quelle que soit la pose ; la luminosité est conservée par l\'ISO et BaselineExposure.</string>
+    <string name="stack_hdr">HDR : hautes lumières des images courtes</string>
 </resources>

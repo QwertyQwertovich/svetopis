@@ -226,4 +226,5 @@
     <string name="stack_frames">枚数</string>
     <string name="stack_frame_t">1枚のシャッター</string>
     <string name="stack_manual_hint">値を設定すると、どのシャッターでも連写します。明るさは ISO と BaselineExposure で保たれます。</string>
+    <string name="stack_hdr">HDR：明部を短い露光から</string>
 </resources>

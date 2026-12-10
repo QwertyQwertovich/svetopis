@@ -226,4 +226,5 @@
     <string name="stack_frames">Кадров</string>
     <string name="stack_frame_t">Выдержка одного кадра</string>
     <string name="stack_manual_hint">Если задано вручную, серия снимается при любой выдержке; яркость сохраняется через ISO и BaselineExposure.</string>
+    <string name="stack_hdr">HDR: света из коротких кадров</string>
 </resources>

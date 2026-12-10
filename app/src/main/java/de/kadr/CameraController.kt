@@ -468,7 +468,11 @@ class CameraController(private val ctx: Context) {
     // ---------------- capture ----------------
 
     private data class Tag(val base: String, val raw: Boolean, val jpeg: Boolean, val exifOrientation: Int, val first: Boolean, val loc: android.location.Location?, val heading: Double = Double.NaN, val headingTrue: Boolean = false, val eq: Int = 0,
-        val stackN: Int = 0, val stackEv: Double = 0.0, val stackFmt: Fmt = Fmt.RAW)
+        val stackN: Int = 0, val stackEv: Double = 0.0, val stackFmt: Fmt = Fmt.RAW,
+        /** this frame is this many times darker than a normal one (HDR short frame) */
+        val stackGain: Float = 1f,
+        /** largest stackGain in the series: headroom kept above white in the merged DNG */
+        val stackHdr: Float = 1f)
     private class Pending(val tag: Tag) { var result: TotalCaptureResult? = null; var rawDone = false; var jpegDone = false; @Volatile var thumb: android.graphics.Bitmap? = null }
 
     private fun finish(ts: Long, p: Pending) {
@@ -663,23 +667,36 @@ class CameraController(private val ctx: Context) {
     var onStacked: ((Int, Int) -> Unit)? = null
 
     /** n short RAW frames, aligned and averaged into one DNG; extraEv = light they lack against the wanted exposure */
-    fun captureStack(frame: Shot, n: Int, extraEv: Double, fmt: Fmt, deviceRot: Int) {
+    /** [nShort] extra frames [shortGain] times darker (HDR, for the highlights); 0 for a plain stack */
+    fun captureStack(frame: Shot, n: Int, extraEv: Double, fmt: Fmt, deviceRot: Int, nShort: Int = 0, shortGain: Float = 1f) {
         handler.post {
             val s = session ?: return@post
             if (rawReader == null) return@post
-            val base = makeTag(Fmt.RAW, deviceRot, true).copy(raw = true, jpeg = false, stackN = n, stackEv = extraEv, stackFmt = fmt)
+            val total = n + nShort
+            val hdr = if (nShort > 0) shortGain else 1f
+            val base = makeTag(Fmt.RAW, deviceRot, true).copy(raw = true, jpeg = false, stackN = total, stackEv = extraEv, stackFmt = fmt, stackHdr = hdr)
             stackExec.execute {
                 for (h in held) runCatching { h.img.close() }
                 held.clear(); stacker = null; stackRef = null; stackGot = 0; stackFailed = 0; stackTag = base; stackThumb = null
             }
             stackChars = module.chars
-            seriesCount.set(0); stackTotal = n
-            val list = (0 until n).mapNotNull { buildStill(frame, base.copy(first = it == 0), deviceRot) }
+            seriesCount.set(0); stackTotal = total
+            // short frames go between the normal ones, so both kinds see the same hand movement
+            val shortShot = if (frame.t / shortGain >= module.tMin) Shot(frame.t / shortGain, frame.iso)
+                else Shot(module.tMin, max(module.isoMin, frame.iso * frame.t / shortGain / module.tMin))
+            val every = if (nShort > 0) max(1, n / nShort) else Int.MAX_VALUE
+            val list = ArrayList<CaptureRequest>()
+            var shorts = 0
+            for (i in 0 until n) {
+                buildStill(frame, base.copy(first = i == 0), deviceRot)?.let { list += it }
+                if (shorts < nShort && (i + 1) % every == 0) { buildStill(shortShot, base.copy(first = false, stackGain = shortGain), deviceRot)?.let { list += it }; shorts++ }
+            }
+            while (shorts < nShort) { buildStill(shortShot, base.copy(first = false, stackGain = shortGain), deviceRot)?.let { list += it }; shorts++ }
             inFlight.incrementAndGet()
             // never wait forever for a frame the camera dropped
             val gen = ++stackGen
             handler.postDelayed({ stackExec.execute { if (stackGen == gen && stackTag != null) { stackFailed = stackTag!!.stackN; stackMaybeFinish() } } },
-                (n * frame.t * 1000 + 8000).toLong())
+                (total * frame.t * 1000 + 8000).toLong())
             try { s.captureBurst(list, stillCallback, handler) }
             catch (e: Exception) { inFlight.decrementAndGet(); main.post { onError?.invoke(ctx.getString(R.string.capture_err, e.message ?: "")) } }
         }
@@ -701,28 +718,50 @@ class CameraController(private val ctx: Context) {
             }.onFailure { Log.e(TAG, "stackdebug", it) }
             // frames wait in the RAW reader until the series is complete; then the sharpest one leads
             val sharp = runCatching { Stacker.sharpness(img) }.getOrDefault(0f)
-            held += Held(img, res, sharp)
+            // how much the phone turned while this frame was exposed (gyro, same clock as the sensor)
+            val t0 = res.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0L
+            val t1 = t0 + (res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L) + (res.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L)
+            val shake = runCatching { shakeOf?.invoke(t0, t1) }.getOrNull()
+            held += Held(img, res, sharp, shake, p.tag.stackGain)
             if (stackThumb == null) stackThumb = p.thumb
             stackGot++
             stackMaybeFinish()
         }
     }
 
-    private class Held(val img: Image, val res: TotalCaptureResult, val sharp: Float)
+    private class Held(val img: Image, val res: TotalCaptureResult, val sharp: Float, val shake: Double?, val gain: Float)
+    /** radians the phone turned between two sensor timestamps, or null without gyro data */
+    var shakeOf: ((Long, Long) -> Double?)? = null
+    /** (normal frames kept, normal frames, short frames used) of the last stack */
+    @Volatile var lastStackInfo = Triple(0, 0, 0)
     private val held = ArrayList<Held>()
     /** frames under this share of the sharpest one are left out (shaken during their exposure) */
     private val keepSharp = 0.85f
 
     private fun mergeHeld() {
         if (held.isEmpty()) return
-        val sorted = held.sortedByDescending { it.sharp }
-        val best = sorted[0].sharp
-        val keep = sorted.filterIndexed { i, h -> i < 2 || h.sharp >= best * keepSharp }
+        val normal = held.filter { it.gain <= 1f }.ifEmpty { held }
+        val short = held.filter { it.gain > 1f && it !in normal }
+        // rank by gyro when every frame has it (blur from turning the phone), else by image sharpness
+        val gyro = normal.all { it.shake != null }
+        val keep = if (gyro) {
+            val sorted = normal.sortedBy { it.shake!! }
+            val least = sorted[0].shake!!
+            sorted.filterIndexed { i, h -> i < 2 || h.shake!! <= max(least * 1.8, 0.0006) }
+        } else {
+            val sorted = normal.sortedByDescending { it.sharp }
+            val best = sorted[0].sharp
+            sorted.filterIndexed { i, h -> i < 2 || h.sharp >= best * keepSharp }
+        }
         try {
             val first = keep[0]
-            val st = Stacker(stackChars ?: module.chars, first.res, first.img.width, first.img.height)
+            val hdr = stackTag?.stackHdr ?: 1f
+            val st = Stacker(stackChars ?: module.chars, first.res, first.img.width, first.img.height, if (short.isNotEmpty()) hdr else 1f)
             stacker = st; stackRef = first.res; stackRefSize = Size(first.img.width, first.img.height)
             for (h in keep) st.add(h.img)
+            val shortSorted = if (short.all { it.shake != null }) short.sortedBy { it.shake!! } else short
+            for (h in shortSorted) st.addShort(h.img, h.gain)
+            lastStackInfo = Triple(keep.size, normal.size, st.usedShort)
         } catch (e: Throwable) { Log.e(TAG, "stack", e) }
         for (h in held) runCatching { h.img.close() }
         held.clear()
@@ -747,7 +786,7 @@ class CameraController(private val ctx: Context) {
             dng.close()
             var bytes = bos.toByteArray()
             if (fixRawColor) DngFix.fixCalibration(bytes)
-            DngFix.setStacked(bytes, tag.stackEv, st.used)
+            DngFix.setStacked(bytes, tag.stackEv + kotlin.math.log2(st.headroom.toDouble()), st.used)
             artist?.takeIf { it.isNotBlank() }?.let { a -> bytes = DngFix.setAscii(bytes, mapOf(315 to a, 33432 to "© $a")) }
             if (!tag.heading.isNaN() && tag.loc != null) bytes = DngFix.setGpsDirection(bytes, tag.heading, tag.headingTrue)
             val keepDng = tag.stackFmt != Fmt.JPEG
@@ -758,7 +797,7 @@ class CameraController(private val ctx: Context) {
                 try { PhotoIO.saveJpeg(ctx, bmp, "${tag.base}.jpg", src, true, System.currentTimeMillis()) } finally { bmp.recycle() }
             }.onFailure { Log.e(TAG, "stack jpg", it) }
             if (!keepDng) src?.path?.let { java.io.File(it).delete() }
-            val used = st.used; val n = tag.stackN
+            val used = st.used; val n = lastStackInfo.second
             main.post { onStacked?.invoke(used, n) }
         } catch (e: Throwable) {
             Log.e(TAG, "stack save", e)

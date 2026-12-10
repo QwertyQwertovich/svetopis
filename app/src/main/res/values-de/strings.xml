@@ -226,4 +226,5 @@
     <string name="stack_frames">Bilder</string>
     <string name="stack_frame_t">Belichtung pro Bild</string>
     <string name="stack_manual_hint">Ist ein Wert gesetzt, wird die Serie bei jeder Belichtungszeit aufgenommen; die Helligkeit halten ISO und BaselineExposure.</string>
+    <string name="stack_hdr">HDR: Lichter aus kürzeren Bildern</string>
 </resources>

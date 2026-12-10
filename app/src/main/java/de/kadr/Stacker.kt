@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
  * Where a frame differs from the reference by more than its noise (something moved), only the reference is used.
  * Output: 16-bit Bayer data with black 0 and white 65535, like the merged RAWs of other phones.
  */
-class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: Int, private val h: Int) {
+class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: Int, private val h: Int, val headroom: Float = 1f) {
     private val qw = w / 2; private val qh = h / 2
     private val black = FloatArray(4)                 // by (row % 2) * 2 + col % 2
     private val white: Float
@@ -30,6 +30,10 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
     private val pyrW = IntArray(LEVELS); private val pyrH = IntArray(LEVELS)
     var frames = 0; private set
     var used = 0; private set
+    var usedShort = 0; private set
+    private val refMax = ShortArray(qw * qh)
+    private var accS: FloatArray? = null
+    private val cntS = ByteArray(qw * qh)
 
     init {
         val dyn = ref.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)
@@ -118,9 +122,85 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
                 val i = y * w + x
                 acc[i] = (frame[i].toInt() and 0xFFFF) - black[(y and 1) * 2 + (x and 1)]
             }
+            for (qy in 0 until qh) for (qx in 0 until qw) {
+                val o = 2 * qy * w + 2 * qx
+                refMax[qy * qw + qx] = max(max(frame[o].toInt() and 0xFFFF, frame[o + 1].toInt() and 0xFFFF),
+                    max(frame[o + w].toInt() and 0xFFFF, frame[o + w + 1].toInt() and 0xFFFF)).toShort()
+            }
             cnt.fill(1); used = 1
             return
         }
+        val (fx, fy) = flowFor(ref, pyr)
+        val q0 = ref[0]
+        val bSum = black.sum()
+        var taken = 0L
+        val ch = FloatArray(4)
+        forEachSample(fx, fy) { qx, qy, X, Y ->
+            var lum = 0f
+            for (c in 0..3) {
+                ch[c] = (frame[(2 * Y + (c shr 1)) * w + 2 * X + (c and 1)].toInt() and 0xFFFF) - black[c]; lum += ch[c]
+            }
+            val a = q0[qy * qw + qx] - bSum
+            val xn = (max(a, 0f) / 4f / range).toDouble()
+            val v = 8.0 * (noiseS * xn + noiseO) * range * range
+            val d = (a - lum).toDouble()
+            if (d * d > 12.0 * v + 64.0) return@forEachSample
+            val cc = cnt[qy * qw + qx]
+            if (cc >= 120) return@forEachSample
+            cnt[qy * qw + qx] = (cc + 1).toByte()
+            taken++
+            val o = 2 * qy * w + 2 * qx
+            acc[o] += ch[0]; acc[o + 1] += ch[1]; acc[o + w] += ch[2]; acc[o + w + 1] += ch[3]
+        }
+        if (taken > qw.toLong() * qh / 4) used++
+    }
+
+    /**
+     * HDR: a frame exposed [gain] times shorter. It only fills the bright parts, where the normal frames
+     * (and the reference) clip or come close; scaled back up by [gain] it lands above the old white.
+     */
+    fun addShort(img: Image, gain: Float) {
+        val ref = refPyr ?: return
+        val accS = accS ?: FloatArray(w * h).also { accS = it }
+        read(img)
+        val pyr = pyramid()
+        // compare like with like: brighten the short frame's luma for the search
+        for (l in pyr) for (k in l.indices) l[k] = min((l[k] * gain).toInt(), 4 * white.toInt())
+        val (fx, fy) = flowFor(ref, pyr)
+        val q0 = ref[0]
+        val bSum = black.sum()
+        val near = black.average().toFloat() + 0.5f * range
+        val clip = black.average().toFloat() + 0.95f * range
+        val ch = FloatArray(4)
+        var taken = 0L
+        forEachSample(fx, fy) { qx, qy, X, Y ->
+            val rm = refMax[qy * qw + qx].toInt() and 0xFFFF
+            if (rm < near) return@forEachSample                  // not needed here
+            var lum = 0f
+            for (c in 0..3) {
+                val raw = frame[(2 * Y + (c shr 1)) * w + 2 * X + (c and 1)].toInt() and 0xFFFF
+                ch[c] = if (raw >= white - 2) range * headroom else (raw - black[c]) * gain; lum += ch[c]
+            }
+            if (rm < clip) {                                    // reference still valid there: refuse what moved
+                val a = q0[qy * qw + qx] - bSum
+                val xn = (max(a, 0f) / 4f / range).toDouble()
+                val v = 8.0 * (noiseS * xn + noiseO) * range * range * gain * gain
+                val d = (a - lum).toDouble()
+                if (d * d > 12.0 * v + 64.0) return@forEachSample
+            }
+            val i = qy * qw + qx
+            val cc = cntS[i]
+            if (cc >= 120) return@forEachSample
+            cntS[i] = (cc + 1).toByte()
+            taken++
+            val o = 2 * qy * w + 2 * qx
+            accS[o] += ch[0]; accS[o + 1] += ch[1]; accS[o + w] += ch[2]; accS[o + w + 1] += ch[3]
+        }
+        if (taken > 0) usedShort++
+    }
+
+    /** global then per-tile sub-cell shift grid that maps the reference onto [pyr] */
+    private fun flowFor(ref: Array<IntArray>, pyr: Array<IntArray>): Pair<FloatArray, FloatArray> {
         val (gdx, gdy) = align(ref, pyr)
         val q0 = ref[0]; val q1 = pyr[0]
         // local refinement: a grid of tiles, each with its own sub-cell shift (rotation, perspective, wobble)
@@ -150,9 +230,11 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
             fx[ty * TX + tx] = gdx + bx + sx; fy[ty * TX + tx] = gdy + by + sy
         }
         median3(fx); median3(fy)
-        val bSum = black.sum()
-        var taken = 0L
-        val ch = FloatArray(4)
+        return fx to fy
+    }
+
+    /** every output cell with the nearest source cell (X, Y) of the current frame under the shift grid */
+    private inline fun forEachSample(fx: FloatArray, fy: FloatArray, body: (Int, Int, Int, Int) -> Unit) {
         for (qy in 0 until qh) {
             val gy = (qy.toFloat() * TY / qh - 0.5f).coerceIn(0f, TY - 1f)
             val gy0 = min(gy.toInt(), TY - 2); val wy = gy - gy0
@@ -165,26 +247,9 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
                 val sx = qx + dxf; val sy = qy + dyf
                 if (sx < -0.4f || sy < -0.4f || sx > qw - 0.6f || sy > qh - 0.6f) continue
                 // nearest Bayer cell: interpolating inside a channel plane would soften every frame
-                val X = (sx + 0.5f).toInt(); val Y = (sy + 0.5f).toInt()
-                var lum = 0f
-                for (c in 0..3) {
-                    val v = (frame[(2 * Y + (c shr 1)) * w + 2 * X + (c and 1)].toInt() and 0xFFFF).toFloat()
-                    ch[c] = v - black[c]; lum += ch[c]
-                }
-                val a = q0[qy * qw + qx] - bSum
-                val xn = (max(a, 0f) / 4f / range).toDouble()
-                val v = 8.0 * (noiseS * xn + noiseO) * range * range
-                val d = (a - lum).toDouble()
-                if (d * d > 12.0 * v + 64.0) continue
-                val cc = cnt[qy * qw + qx]
-                if (cc >= 120) continue
-                cnt[qy * qw + qx] = (cc + 1).toByte()
-                taken++
-                val o = 2 * qy * w + 2 * qx
-                acc[o] += ch[0]; acc[o + 1] += ch[1]; acc[o + w] += ch[2]; acc[o + w + 1] += ch[3]
+                body(qx, qy, (sx + 0.5f).toInt(), (sy + 0.5f).toInt())
             }
         }
-        if (taken > qw.toLong() * qh / 4) used++
     }
 
     private fun median3(f: FloatArray) {
@@ -198,15 +263,33 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         }
     }
 
-    /** average, scaled to PEDESTAL..65535 over the sensor's own black..white (noise below black is kept) */
+    /**
+     * Average, scaled to PEDESTAL..65535 over the sensor's own black..white divided by [headroom]
+     * (HDR keeps the brightest parts above the old white). Bright cells blend into the short frames.
+     */
     fun result(): ByteBuffer {
         val out = ByteBuffer.allocateDirect(w * h * 2).order(ByteOrder.LITTLE_ENDIAN)
-        val k = (65535f - PEDESTAL) / range
+        val k = (65535f - PEDESTAL) / (range * headroom)
+        val s = accS
+        val b0 = black.average().toFloat()
         for (y in 0 until h) for (x in 0 until w) {
             val i = y * w + x
-            val c = cnt[(y / 2) * qw + x / 2].toInt()
-            val v = (PEDESTAL + acc[i] / c * k).roundToInt().coerceIn(0, 65535)
-            out.putShort(v.toShort())
+            val q = (y / 2) * qw + x / 2
+            var v = acc[i] / cnt[q].toInt()
+            val rm = (refMax[q].toInt() and 0xFFFF) - b0
+            val cs = cntS[q].toInt()
+            if (headroom > 1f && (cs == 0 || s == null) && rm >= 0.95f * range) {
+                // clipped and nothing shorter to take it from: keep it at the top, not at the old white mid-scale
+                v = range * headroom
+            } else if (s != null) {
+                if (cs > 0) {
+                    // 0 below 70 % of white in the reference, 1 from 95 % on
+                    val t = ((rm - 0.7f * range) / (0.25f * range)).coerceIn(0f, 1f)
+                    val wS = t * t * (3 - 2 * t)
+                    v = v * (1 - wS) + s[i] / cs * wS
+                }
+            }
+            out.putShort((PEDESTAL + v * k).roundToInt().coerceIn(0, 65535).toShort())
         }
         out.rewind()
         return out
