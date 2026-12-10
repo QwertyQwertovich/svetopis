@@ -137,18 +137,27 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         val bSum = black.sum()
         var taken = 0L
         val ch = FloatArray(4)
+        // pass 1: per cell, mismatch against the reference in units of the expected noise
+        val mm = mis
+        mm.fill(9f)
+        forEachSample(fx, fy) { qx, qy, X, Y ->
+            var lum = 0f
+            for (c in 0..3) lum += (frame[(2 * Y + (c shr 1)) * w + 2 * X + (c and 1)].toInt() and 0xFFFF) - black[c]
+            val a = q0[qy * qw + qx] - bSum
+            val xn = (max(a, 0f) / 4f / range).toDouble()
+            val v = 8.0 * (noiseS * xn + noiseO) * range * range + 16.0
+            val d = (a - lum).toDouble()
+            mm[qy * qw + qx] = (d * d / v).toFloat()
+        }
+        // a 3x3 patch decides: one noisy cell says little, a patch that does not match is misaligned or moved
+        boxMean3(mm, misTmp)
         forEachSample(fx, fy) { qx, qy, X, Y ->
             var lum = 0f
             for (c in 0..3) {
                 ch[c] = (frame[(2 * Y + (c shr 1)) * w + 2 * X + (c and 1)].toInt() and 0xFFFF) - black[c]; lum += ch[c]
             }
-            val a = q0[qy * qw + qx] - bSum
-            val xn = (max(a, 0f) / 4f / range).toDouble()
-            val v = 8.0 * (noiseS * xn + noiseO) * range * range
-            val d = (a - lum).toDouble()
-            // soft weight: 1 when the cell agrees with the reference within its noise, falling off with the mismatch
-            val c2 = 4.0 * v + 64.0
-            val wt = (c2 / (c2 + d * d * d * d / c2)).toFloat()
+            val m = mm[qy * qw + qx]
+            val wt = (1f - (m - 1.6f) / 2.4f).coerceIn(0f, 1f)
             if (wt < 0.02f) return@forEachSample
             cnt[qy * qw + qx] += wt
             if (wt > 0.5f) taken++
@@ -225,36 +234,72 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         return if (a.third <= b.third) a.first to a.second else b.first to b.second
     }
 
+    /** SAD of a tile of size ts at (x0, y0) on level l, frame shifted by (dx, dy), sampling every [step] */
+    private fun tileSad(a: IntArray, b: IntArray, lw: Int, lh: Int, x0: Int, y0: Int, ts: Int, dx: Int, dy: Int, step: Int): Long {
+        if (x0 + dx < 0 || y0 + dy < 0 || x0 + ts + dx > lw || y0 + ts + dy > lh || x0 < 0 || y0 < 0 || x0 + ts > lw || y0 + ts > lh) return Long.MAX_VALUE
+        var s = 0L
+        var y = 0
+        while (y < ts) {
+            val ra = (y0 + y) * lw + x0; val rb = (y0 + y + dy) * lw + x0 + dx
+            var x = 0
+            while (x < ts) { s += abs(a[ra + x] - b[rb + x]); x += step }
+            y += step
+        }
+        return s
+    }
+
+    /**
+     * Per-tile shifts, found coarse-to-fine on the tile's own pyramid (level 2 wide, then 1 and 0 narrow), so a
+     * tile that drifted far from the global shift (lens distortion, turning hands) still finds its place.
+     */
     private fun tiles(ref: Array<IntArray>, pyr: Array<IntArray>, gdx: Int, gdy: Int, theta: Double): Triple<FloatArray, FloatArray, Long> {
-        val q0 = ref[0]; val q1 = pyr[0]
         val fx = FloatArray(TX * TY); val fy = FloatArray(TX * TY)
-        val tw = 96; val r = 3
         var total = 0L
         val ccx = qw / 2f; val ccy = qh / 2f
+        val ts0 = 64
         for (ty in 0 until TY) for (tx in 0 until TX) {
             val cx = ((tx + 0.5f) * qw / TX).toInt(); val cy = ((ty + 0.5f) * qh / TY).toInt()
-            // where a turn by theta about the centre moves this tile
             val rx = cx - ccx; val ry = cy - ccy
-            val ox = gdx + ((rx * kotlin.math.cos(theta) - ry * kotlin.math.sin(theta)) - rx).roundToInt()
-            val oy = gdy + ((rx * kotlin.math.sin(theta) + ry * kotlin.math.cos(theta)) - ry).roundToInt()
-            val x0 = (cx - tw / 2).coerceIn(r + abs(ox) + 1, max(r + abs(ox) + 1, qw - tw - r - abs(ox) - 1))
-            val y0 = (cy - tw / 2).coerceIn(r + abs(oy) + 1, max(r + abs(oy) + 1, qh - tw - r - abs(oy) - 1))
+            var ox = gdx + ((rx * kotlin.math.cos(theta) - ry * kotlin.math.sin(theta)) - rx).roundToInt()
+            var oy = gdy + ((rx * kotlin.math.sin(theta) + ry * kotlin.math.cos(theta)) - ry).roundToInt()
+            // level 2: wide search
+            run {
+                val l = 2; val lw = pyrW[l]; val lh = pyrH[l]; val ts = ts0 / 4
+                val x0 = (cx / 4 - ts / 2).coerceIn(0, lw - ts); val y0 = (cy / 4 - ts / 2).coerceIn(0, lh - ts)
+                var best = Long.MAX_VALUE; var bx = ox / 4; var by = oy / 4
+                for (dy in oy / 4 - 5..oy / 4 + 5) for (dx in ox / 4 - 5..ox / 4 + 5) {
+                    val sd = tileSad(ref[l], pyr[l], lw, lh, x0, y0, ts, dx, dy, 1)
+                    if (sd < best) { best = sd; bx = dx; by = dy }
+                }
+                ox = bx * 4; oy = by * 4
+            }
+            // level 1: refine
+            run {
+                val l = 1; val lw = pyrW[l]; val lh = pyrH[l]; val ts = ts0 / 2
+                val x0 = (cx / 2 - ts / 2).coerceIn(0, lw - ts); val y0 = (cy / 2 - ts / 2).coerceIn(0, lh - ts)
+                var best = Long.MAX_VALUE; var bx = ox / 2; var by = oy / 2
+                for (dy in oy / 2 - 2..oy / 2 + 2) for (dx in ox / 2 - 2..ox / 2 + 2) {
+                    val sd = tileSad(ref[l], pyr[l], lw, lh, x0, y0, ts, dx, dy, 1)
+                    if (sd < best) { best = sd; bx = dx; by = dy }
+                }
+                ox = bx * 2; oy = by * 2
+            }
+            // level 0: final, with a sub-cell parabola
+            val x0 = (cx - ts0 / 2).coerceIn(0, qw - ts0); val y0 = (cy - ts0 / 2).coerceIn(0, qh - ts0)
+            val r = 2
             val sads = Array(2 * r + 1) { LongArray(2 * r + 1) }
             var best = Long.MAX_VALUE; var bx = 0; var by = 0
             for (dy in -r..r) for (dx in -r..r) {
-                var sum = 0L
-                var y = 0
-                while (y < tw) {
-                    val ra = (y0 + y) * qw + x0; val rb = (y0 + y + oy + dy) * qw + x0 + ox + dx
-                    var x = 0
-                    while (x < tw) { sum += abs(q0[ra + x] - q1[rb + x]); x += 2 }
-                    y += 2
-                }
-                sads[dy + r][dx + r] = sum
-                if (sum < best) { best = sum; bx = dx; by = dy }
+                val sd = tileSad(ref[0], pyr[0], qw, qh, x0, y0, ts0, ox + dx, oy + dy, 2)
+                sads[dy + r][dx + r] = sd
+                if (sd < best) { best = sd; bx = dx; by = dy }
             }
+            if (best == Long.MAX_VALUE) { fx[ty * TX + tx] = ox.toFloat(); fy[ty * TX + tx] = oy.toFloat(); continue }
             total += best
-            fun para(m: Long, p: Long, n: Long): Float { val d = (m - 2 * p + n).toFloat(); return if (d <= 0f) 0f else (0.5f * (m - n) / d).coerceIn(-0.5f, 0.5f) }
+            fun para(m: Long, p: Long, n: Long): Float {
+                if (m == Long.MAX_VALUE || n == Long.MAX_VALUE) return 0f
+                val d = (m - 2 * p + n).toFloat(); return if (d <= 0f) 0f else (0.5f * (m - n) / d).coerceIn(-0.5f, 0.5f)
+            }
             val sx = if (bx > -r && bx < r) para(sads[by + r][bx + r - 1], sads[by + r][bx + r], sads[by + r][bx + r + 1]) else 0f
             val sy = if (by > -r && by < r) para(sads[by + r - 1][bx + r], sads[by + r][bx + r], sads[by + r + 1][bx + r]) else 0f
             fx[ty * TX + tx] = ox + bx + sx; fy[ty * TX + tx] = oy + by + sy
@@ -279,6 +324,22 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
                 // nearest Bayer cell: interpolating inside a channel plane would soften every frame
                 body(qx, qy, (sx + 0.5f).toInt(), (sy + 0.5f).toInt())
             }
+        }
+    }
+
+    private val mis = FloatArray(qw * qh)
+    private val misTmp = FloatArray(qw * qh)
+
+    private fun boxMean3(f: FloatArray, tmp: FloatArray) {
+        for (y in 0 until qh) for (x in 0 until qw) {
+            val i = y * qw + x
+            val l = if (x > 0) f[i - 1] else f[i]; val r = if (x < qw - 1) f[i + 1] else f[i]
+            tmp[i] = (l + f[i] + r) / 3f
+        }
+        for (y in 0 until qh) for (x in 0 until qw) {
+            val i = y * qw + x
+            val u = if (y > 0) tmp[i - qw] else tmp[i]; val d = if (y < qh - 1) tmp[i + qw] else tmp[i]
+            f[i] = (u + tmp[i] + d) / 3f
         }
     }
 
@@ -326,7 +387,7 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
     }
 
     companion object {
-        private const val LEVELS = 5; private const val TX = 8; private const val TY = 6
+        private const val LEVELS = 5; private const val TX = 16; private const val TY = 12
         /** black level of the merged DNG */
         const val PEDESTAL = 1024
 
