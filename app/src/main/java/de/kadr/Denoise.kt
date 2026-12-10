@@ -38,8 +38,14 @@ object Denoise {
             val q = qy * qw + qx
             Y[q] = (r + g1 + g2 + b) / 4; cr[q] = r - gm; cb[q] = b - gm; gd[q] = g1 - g2
         }
-        // noise variance of Y (a mean of 4 pixels) at level x
-        fun varY(x: Float): Float = (((s * max(x, 0f) / range + o) * range * range) / 4).toFloat()
+        // noise variance of Y (a mean of 4 pixels) at level x: the larger of the model and what the picture shows
+        // (after many frames the read noise of each one adds up, the model alone would promise too little)
+        val measured = measureVarY(Y, qw, qh, range)
+        fun varY(x: Float): Float {
+            val model = (((s * max(x, 0f) / range + o) * range * range) / 4).toFloat()
+            val bin = ((max(x, 0f) / range) * BINS).toInt().coerceIn(0, BINS - 1)
+            return max(model, measured[bin])
+        }
         val tmp = Tmp(n)
         // colour: average only neighbours alike in brightness and in colour, so colour edges and small
         // coloured things keep their colour while the colour grain goes
@@ -92,6 +98,47 @@ object Denoise {
             oCr[i] = sr / sw; oCb[i] = sb / sw
         }
         System.arraycopy(oCr, 0, cr, 0, cr.size); System.arraycopy(oCb, 0, cb, 0, cb.size)
+    }
+
+    private const val BINS = 24
+
+    /**
+     * Noise of Y measured on the picture itself: residual against the 4 neighbours, robust (median) per brightness
+     * band, so texture and edges do not count; bands without data borrow from their neighbours.
+     */
+    private fun measureVarY(Y: FloatArray, w: Int, h: Int, range: Float): FloatArray {
+        val lists = Array(BINS) { ArrayList<Float>() }
+        var y = 1
+        while (y < h - 1) {
+            var x = 1
+            while (x < w - 1) {
+                val i = y * w + x
+                val d = Y[i] - (Y[i - 1] + Y[i + 1] + Y[i - w] + Y[i + w]) / 4
+                val b = ((max(Y[i], 0f) / range) * BINS).toInt().coerceIn(0, BINS - 1)
+                if (lists[b].size < 20000) lists[b] += d * d
+                x += 3
+            }
+            y += 3
+        }
+        val out = FloatArray(BINS)
+        for (b in 0 until BINS) {
+            val l = lists[b]
+            // median of a chi-square(1) is 0.455 of its mean; the neighbour residual has 1.25x the variance
+            out[b] = if (l.size < 200) -1f else { l.sort(); l[l.size / 2] / 0.455f / 1.25f }
+        }
+        // fill gaps from the nearest band with data, and keep noise non-decreasing with brightness
+        for (b in 0 until BINS) if (out[b] < 0) {
+            var k = 1
+            while (k < BINS) {
+                val lo = b - k; val hi = b + k
+                if (lo >= 0 && out[lo] >= 0) { out[b] = out[lo]; break }
+                if (hi < BINS && out[hi] >= 0) { out[b] = out[hi]; break }
+                k++
+            }
+            if (out[b] < 0) out[b] = 0f
+        }
+        for (b in 1 until BINS) out[b] = max(out[b], out[b - 1] * 0.8f)
+        return out
     }
 
     private class Tmp(n: Int) {

@@ -233,4 +233,5 @@
     <string name="dn_strong">強</string>
     <string name="stack_auto_max">自動：最大枚数</string>
     <string name="stack_custom_hint">枚数 2–100、またはシャッター 1/20・0.5 など</string>
+    <string name="stack_all">必要なだけ</string>
 </resources>

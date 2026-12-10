@@ -941,9 +941,10 @@ class MainActivity : Activity() {
         run {
             val ratio = (shot.t * shot.iso) / max(prev.t * prev.iso, 1e-9)
             val total = w * h; var acc = 0; var bin = 63
-            while (bin > 0 && acc + l[bin] < total / 500) { acc += l[bin]; bin-- }     // brightest 0.2 %
-            val top = lin[(bin * 4 + 2).coerceIn(0, 255)] * ratio * (if (hi > total / 200) 2.0 else 1.0)
-            hdrStops = if (top <= 0.9) 0 else ceil(log2(top / 0.9)).toInt().coerceIn(1, 3)
+            // brightest 1 %: small lamps stay white anyway, it is not worth the noise of the whole frame
+            while (bin > 0 && acc + l[bin] < total / 100) { acc += l[bin]; bin-- }
+            val top = lin[(bin * 4 + 2).coerceIn(0, 255)] * ratio * (if (hi > total / 50) 2.0 else 1.0)
+            hdrStops = if (top <= 0.9) 0 else ceil(log2(top / 0.9)).toInt().coerceIn(1, 2)
             lastClip = hi.toFloat() / total
         }
         if (hist.visibility == View.VISIBLE) hist.invalidate()
@@ -1100,8 +1101,10 @@ class MainActivity : Activity() {
         var t = frame.t / k; var iso = frame.iso
         if (t < m.tMin) { iso = max(m.isoMin, iso * t / m.tMin); t = m.tMin }
         val gotK = frame.t * frame.iso / (t * iso)
-        val more = min(STACK_MAX, max(n, min((n * k).toInt(), prefs.getInt("stackAutoMax", 24) * 2)))
-        return copy(frame = Shot(t, iso), n = if (prefs.getInt("stackN", 0) > 0) n else more, extra = extra + log2(gotK))
+        val more = min(STACK_MAX, max(n, min((n * k).toInt(), max(prefs.getInt("stackAutoMax", 24) * 2, prefs.getInt("stackAutoMax", 24)))))
+        // darker frames: more of them, so the series still gathers the same light
+        val nn = if (prefs.getInt("stackN", 0) > 0) min(STACK_MAX, (n * gotK).roundToInt()) else more
+        return copy(frame = Shot(t, iso), n = nn, extra = extra + log2(gotK))
     }
 
     /** frames for a handheld stack, or null when the shutter is short enough for one frame */
@@ -1163,7 +1166,7 @@ class MainActivity : Activity() {
         }
         val auto = getString(R.string.auto)
         // frames
-        val ns = listOf(0, 8, 16, 32, 64, 100)
+        val ns = listOf(0, 8, 16, 32, 64, 100, 200)
         val curN = prefs.getInt("stackN", 0)
         val nSel = ns.indexOf(curN).let { if (it >= 0) it else ns.size }
         row(getString(R.string.stack_frames), ns.map { if (it == 0) auto else "$it" } + (if (nSel == ns.size) "$curN" else "…"), nSel,
@@ -1182,8 +1185,8 @@ class MainActivity : Activity() {
             prefs.edit().putFloat("stackT", ts[it].toFloat()).apply()
         }
         // limit for the automatic choice
-        val am = listOf(16, 24, 48, 100)
-        row(getString(R.string.stack_auto_max), am.map { "$it" }, am.indexOf(prefs.getInt("stackAutoMax", 24)).coerceAtLeast(0)) {
+        val am = listOf(16, 24, 48, 100, STACK_MAX)
+        row(getString(R.string.stack_auto_max), am.map { if (it == STACK_MAX) getString(R.string.stack_all) else "$it" }, am.indexOf(prefs.getInt("stackAutoMax", 24)).coerceAtLeast(0)) {
             prefs.edit().putInt("stackAutoMax", am[it]).apply()
         }
         row(getString(R.string.stack_hdr), listOf(auto, getString(R.string.off)), if (prefs.getBoolean("stackHdr", true)) 0 else 1) {

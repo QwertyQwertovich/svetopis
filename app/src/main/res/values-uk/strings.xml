@@ -233,4 +233,5 @@
     <string name="dn_strong">Сильно</string>
     <string name="stack_auto_max">Авто: не більше кадрів</string>
     <string name="stack_custom_hint">Кадрів 2–100 або витримка на кшталт 1/20 чи 0.5</string>
+    <string name="stack_all">Скільки потрібно витримці</string>
 </resources>

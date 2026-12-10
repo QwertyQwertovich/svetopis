@@ -233,4 +233,5 @@
     <string name="dn_strong">Stark</string>
     <string name="stack_auto_max">Auto: höchstens Bilder</string>
     <string name="stack_custom_hint">Bilder 2–100 oder Belichtung wie 1/20 bzw. 0.5</string>
+    <string name="stack_all">So viele wie nötig</string>
 </resources>

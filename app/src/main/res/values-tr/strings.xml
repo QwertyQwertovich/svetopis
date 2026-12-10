@@ -233,4 +233,5 @@
     <string name="dn_strong">Güçlü</string>
     <string name="stack_auto_max">Otomatik: en fazla kare</string>
     <string name="stack_custom_hint">Kare 2–100 ya da 1/20 veya 0.5 gibi enstantane</string>
+    <string name="stack_all">Gerektiği kadar</string>
 </resources>

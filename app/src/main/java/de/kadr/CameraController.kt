@@ -71,7 +71,7 @@ class Module(
 data class Shot(val t: Double, val iso: Double)
 
 /** most frames in one handheld stack (merged as they come) */
-const val STACK_MAX = 100
+const val STACK_MAX = 200
 /** RAW frames the reader holds at once while the merge catches up */
 const val STACK_BUF = 14
 /** the reference is the steadiest of this many first frames */
