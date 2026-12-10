@@ -554,7 +554,7 @@ class MainActivity : Activity() {
             // a profile serves every lens: the line may not leave what the widest one can do
             .putExtra("hard", cam.modules.filter { !it.front }.let { ms ->
                 val b = ms.map { it.allowBoost }; ms.forEach { it.allowBoost = true }
-                val r = doubleArrayOf(ms.minOf { it.tMin }, ms.maxOf { it.tMax }, ms.minOf { it.isoMin }, ms.maxOf { it.isoMax })
+                val r = doubleArrayOf(max(ms.minOf { it.tMin }, 1 / 16000.0), ms.maxOf { it.tMax }, ms.minOf { it.isoMin }, ms.maxOf { it.isoMax })
                 ms.forEachIndexed { i, m -> m.allowBoost = b[i] }; r
             }))
     }
@@ -577,7 +577,6 @@ class MainActivity : Activity() {
         fmtChips.forEach { (k, c) -> c.on = k == f }
         if (save) prefs.edit().putString("fmt", f.name).apply()
         if (::zoomDial.isInitialized) { if (f == Fmt.RAW) setZoom(1f) else refreshZoom() }
-        for (m in cam.modules) m.allowBoost = f != Fmt.RAW || videoMode
         if (::isoDial.isInitialized) { refreshDials(); recompute() }
     }
 
@@ -764,6 +763,9 @@ class MainActivity : Activity() {
     }
 
     private var lastFrameTs = 0L
+    private val METER_MAX = 0.42
+    /** stops of EV the meter cannot show in the preview; they go onto the shot only */
+    private fun extraEv() = max(0.0, log2(0.18 * 2.0.pow(ev) / METER_MAX))
 
     private fun meter(p: IntArray, w: Int, h: Int, prev: Shot) {
         val r = hist.r; val g = hist.g; val b = hist.b; val l = hist.l
@@ -806,7 +808,9 @@ class MainActivity : Activity() {
         val meas = max(sy / sw, 0.0005)
         // Matrix: protect highlights a bit when many pixels clip
         val clipBias = if (!tapMeter && metering == Metering.MATRIX && hi > w * h / 20) -0.5 else 0.0
-        val target = 0.18 * 2.0.pow(ev + clipBias)
+        // the meter only aims at a brightness the preview can show; EV beyond that is added to the shot
+        // (recompute), otherwise a clipped frame and an unreachable target make it swing up and down
+        val target = min(0.18 * 2.0.pow(ev + clipBias), METER_MAX)
         var stops = log2(target / meas)
         if (meas > 0.85) stops = min(stops, -1.0) // saturated: walk down fast
         if (metering == Metering.HIGHLIGHT && !tapMeter) {
@@ -830,7 +834,8 @@ class MainActivity : Activity() {
     /** From the scene estimate decide the capture settings and drive the preview with them. */
     private fun recompute() {
         val m = cam.module
-        val e = exp(logE)
+        val extra = if (manualT != null && manualIso != null) 0.0 else extraEv()
+        val e = exp(logE) * 2.0.pow(extra)
         val mt = manualT; val mi = manualIso
         val pts = Program.clampTo(prof.points, m.tMin, m.tMax, m.isoMin, m.isoMax)
         val res: Pair<PPoint, Double> = when {
@@ -849,7 +854,10 @@ class MainActivity : Activity() {
         }
         shot = Shot(res.first.t, res.first.iso)
         offStops = res.second
-        cam.setPreviewExposure(shot)
+        // the preview stays at the exposure the meter works with
+        var pi = shot.iso / 2.0.pow(extra); var pt = shot.t
+        if (pi < m.isoMin) { pt *= pi / m.isoMin; pi = m.isoMin }
+        cam.setPreviewExposure(Shot(pt, pi))
         if (manualT == null) sDial.follow(shot.t)
         if (manualIso == null) isoDial.follow(shot.iso)
         if (shooting) cam.updateHoldShot(shot)

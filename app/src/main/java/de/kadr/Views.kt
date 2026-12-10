@@ -141,7 +141,7 @@ class ProgramCurveView(ctx: Context) : View(ctx) {
     var selected = -1; set(v) { field = v; onSelect?.invoke(v); invalidate() }
     var onSelect: ((Int) -> Unit)? = null
 
-    private val xMin = -13.0; private val xMax = 5.0       // log2 seconds
+    private val xMin = -15.0; private val xMax = 8.6       // log2 seconds: 1/32000 … 6 min
     private val yMin = -0.4; private val yMax = 8.4        // log2(iso/100)
 
     /** allowed box for point i: between its neighbours and inside what the lens can do */
@@ -180,8 +180,8 @@ class ProgramCurveView(ctx: Context) : View(ctx) {
         c.drawColor(0xFF161616.toInt())
         // constant-exposure diagonals every 2 EV
         c.save(); c.clipRect(padL, padT, w - padR, h - padB)
-        var ev = -12
-        while (ev <= 22) {
+        var ev = -16
+        while (ev <= 26) {
             // EV100 = log2(t*iso/100): points (t, iso) with t*iso = 100*2^ev
             val t1 = 2.0.pow(xMin); val i1 = 100 * 2.0.pow(ev.toDouble()) / t1
             val t2 = 2.0.pow(xMax); val i2 = 100 * 2.0.pow(ev.toDouble()) / t2
@@ -198,7 +198,7 @@ class ProgramCurveView(ctx: Context) : View(ctx) {
         c.drawLine(padL, h - padB, w - padR, h - padB, axis)
         c.drawLine(padL, padT, padL, h - padB, axis)
         label.textAlign = Paint.Align.CENTER
-        for (e in listOf(-13, -11, -8, -6, -4, -2, 0, 2, 4)) {
+        for (e in listOf(-13, -9, -5, -1, 3, 7)) {
             val t = 2.0.pow(e); val x = px(t)
             c.drawLine(x, h - padB, x, h - padB + context.dp(4f), axis)
             c.drawText(Fmt3.shutter(t), x, h - padB + context.dp(16f), label)

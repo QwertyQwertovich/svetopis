@@ -47,12 +47,12 @@ class Module(
     val longExpNs: Long = runCatching {
         chars.get(CameraCharacteristics.Key("com.nubia.staticinfo.exposuretime_support", LongArray::class.java))?.getOrNull(1)
     }.getOrNull() ?: 0L
-    val tMaxNs: Long get() = if (longExpNs > tRange.upper) min(longExpNs, 30_000_000_000L) else tRange.upper
-    val tMax get() = min(tMaxNs / 1e9, 30.0)
+    val tMaxNs: Long get() = if (longExpNs > tRange.upper) min(longExpNs, 300_000_000_000L) else tRange.upper
+    val tMax get() = min(tMaxNs / 1e9, 300.0)
     val isoMin get() = isoRange.lower.toDouble()
     /** above the sensor's ISO the ISP adds digital gain (JPEG only; a DNG keeps the sensor ISO) */
     val boostMax: Int = chars.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE)?.upper ?: 100
-    /** off for plain RAW: the gain would not reach the DNG */
+    /** the gain reaches a DNG as BaselineExposure, like the stock camera does */
     var allowBoost = true
     val isoMax get() = if (!allowBoost) isoRange.upper.toDouble() else min(isoRange.upper * max(1.0, boostMax / 100.0), isoRange.upper * 4.0)
     val minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
@@ -631,6 +631,7 @@ class CameraController(private val ctx: Context) {
                 img.close()
                 var bytes = bos.toByteArray()
                 if (fixRawColor) DngFix.fixCalibration(bytes)
+                // DngCreator already turns the ISP gain (post-RAW boost) into BaselineExposure
                 artist?.takeIf { it.isNotBlank() }?.let { a -> bytes = DngFix.setAscii(bytes, mapOf(315 to a, 33432 to "© $a")) }
                 if (!p.tag.heading.isNaN() && p.tag.loc != null) bytes = DngFix.setGpsDirection(bytes, p.tag.heading, p.tag.headingTrue)
                 val uri = write("${p.tag.base}.dng", "image/x-adobe-dng") { it.write(bytes) }

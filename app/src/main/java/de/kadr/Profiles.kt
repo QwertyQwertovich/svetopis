@@ -163,7 +163,7 @@ object Fmt3 {
         // 1/3-stop shutter scale from 1/16000 to 30 s
         val l = ArrayList<Double>()
         var e = -14.0
-        while (e <= 5.0 + 1e-9) { l += 2.0.pow(e); e += 1.0 / 3 }
+        while (e <= 8.3 + 1e-9) { l += 2.0.pow(e); e += 1.0 / 3 }
         l
     }
     private val nice = mapOf(
