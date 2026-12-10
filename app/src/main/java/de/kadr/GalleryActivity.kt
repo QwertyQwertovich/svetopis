@@ -146,6 +146,8 @@ class GalleryActivity : Activity() {
     private lateinit var makeJpgBtn: Chip
     private lateinit var editBtn: Chip
     private lateinit var player: VideoView
+    private lateinit var zoom: ZoomLayout
+    private var cols = 3
     private lateinit var normalTop: LinearLayout
     private lateinit var selTop: LinearLayout
     private lateinit var selTitle: TextView
@@ -166,7 +168,10 @@ class GalleryActivity : Activity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(10f), dpi(8f), dpi(10f), dpi(8f)) }
         top.addView(Chip(this, "←").apply { textSize = 18f; setOnClickListener { finish() } })
         title = TextView(this).apply { setTextColor(Color.WHITE); textSize = 20f; setPadding(dpi(14f), 0, 0, 0) }
-        top.addView(title)
+        top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(Chip(this, "🗺 " + getString(R.string.map_btn)).apply {
+            setOnClickListener { startActivityForResult(Intent(this@GalleryActivity, MapActivity::class.java).putExtra("mode", "all"), 10) }
+        })
         normalTop = top
         selTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(10f), dpi(8f), dpi(10f), dpi(8f)); visibility = View.GONE }
         selTop.addView(Chip(this, "✕").apply { textSize = 16f; setOnClickListener { clearSelection() } })
@@ -190,6 +195,11 @@ class GalleryActivity : Activity() {
     }
 
     override fun onDestroy() { super.onDestroy(); io.shutdownNow() }
+
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        list.post { val keep = selected.toSet(); reload(); selected.clear(); selected.addAll(keep); refreshSelection(); zoom.reset() }
+    }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
@@ -218,6 +228,7 @@ class GalleryActivity : Activity() {
     private fun dayKey(t: Long) = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(t))
 
     private fun reload() {
+        cols = maxOf(3, (resources.displayMetrics.widthPixels / dp(125f)).toInt())
         items = ShotRepo.load(this)
         title.text = getString(R.string.g_title, items.size)
         val r = ArrayList<Any>()
@@ -228,11 +239,16 @@ class GalleryActivity : Activity() {
             while (j < items.size && dayKey(items[j].date) == key) j++
             r += "${dayTitle(items[i].date)}|${j - i}"
             var k = i
-            while (k < j) { r += IntArray(minOf(3, j - k)) { k + it }; k += 3 }
+            while (k < j) { r += IntArray(minOf(cols, j - k)) { k + it }; k += cols }
             i = j
         }
         rows = r
         list.adapter = Adapter()
+        val gp = getSharedPreferences("ui", MODE_PRIVATE)
+        if (items.isNotEmpty() && !gp.getBoolean("selHint", false)) {
+            gp.edit().putBoolean("selHint", true).apply()
+            Toast.makeText(this, getString(R.string.g_select_hint), Toast.LENGTH_LONG).show()
+        }
         if (items.isEmpty()) Toast.makeText(this, getString(R.string.g_empty), Toast.LENGTH_SHORT).show()
     }
 
@@ -260,12 +276,13 @@ class GalleryActivity : Activity() {
                 return tv
             }
             val idx = r as IntArray
-            val size = (parent.width - dpi(6f)) / 3
+            val size = (parent.width - dpi(3f) * (cols - 1)) / cols
             val row = (convert as? LinearLayout) ?: LinearLayout(this@GalleryActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                for (k in 0 until 3) addView(tile(), LinearLayout.LayoutParams(size, size).apply { if (k > 0) leftMargin = dpi(3f); bottomMargin = dpi(3f) })
+                for (k in 0 until cols) addView(tile(), LinearLayout.LayoutParams(size, size).apply { if (k > 0) leftMargin = dpi(3f); bottomMargin = dpi(3f) })
             }
-            for (k in 0 until 3) {
+            if (row.childCount != cols) return getView(p, null, parent)
+            for (k in 0 until cols) {
                 val cell = row.getChildAt(k) as FrameLayout
                 if (k >= idx.size) { cell.visibility = View.INVISIBLE; continue }
                 cell.visibility = View.VISIBLE
@@ -317,7 +334,9 @@ class GalleryActivity : Activity() {
     private fun buildViewer(root: FrameLayout) {
         viewer = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true }
         big = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-        viewer.addView(big, FrameLayout.LayoutParams(-1, -1))
+        zoom = ZoomLayout(this)
+        zoom.addView(big, FrameLayout.LayoutParams(-1, -1))
+        viewer.addView(zoom, FrameLayout.LayoutParams(-1, -1))
         player = VideoView(this).apply { visibility = View.GONE }
         viewer.addView(player, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
 
@@ -365,7 +384,9 @@ class GalleryActivity : Activity() {
 
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
+            override fun onDoubleTap(e: MotionEvent): Boolean { zoom.toggleZoom(e.x, e.y); return true }
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (zoom.zoomed) return false
                 if (abs(vx) > abs(vy) && abs(vx) > 600) { show(cur + if (vx < 0) 1 else -1); return true }
                 if (vy > 1200 && abs(vy) > abs(vx)) { closeViewer(); return true }
                 return false
@@ -387,6 +408,7 @@ class GalleryActivity : Activity() {
     private fun show(pos: Int) {
         if (pos !in items.indices) return
         cur = pos
+        zoom.reset()
         val it = items[pos]
         if (it.isVideo) { showVideo(it, pos); return }
         player.stopPlayback(); player.visibility = View.GONE; big.visibility = View.VISIBLE
@@ -482,18 +504,19 @@ class GalleryActivity : Activity() {
         val ll = e?.ll()
         if (ll != null) {
             val txt = (place ?: "%.5f, %.5f".format(Locale.US, ll[0], ll[1])) + "  ›"
+            val hd = e.getAttributeDouble(ExifInterface.TAG_GPS_IMG_DIRECTION, Double.NaN)
             card.addView(line("📍", txt) {
-                openMap(ll[0], ll[1])
+                openMap(ll[0], ll[1], hd, place)
             }.apply { setOnLongClickListener {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${ll[0]},${ll[1]}?q=${ll[0]},${ll[1]}"))) }; true
             } })
+            if (!hd.isNaN()) card.addView(line("🧭", getString(R.string.heading_fmt, hd.roundToInt(), GeoIndex.headingName(this, hd))))
         } else card.addView(line("📍", getString(R.string.no_location)))
     }
 
-    private fun openMap(lat: Double, lon: Double) {
-        val u = "https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=17/%.6f/%.6f".format(Locale.US, lat, lon, lat, lon)
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
-            .onFailure { Toast.makeText(this, getString(R.string.no_browser), Toast.LENGTH_SHORT).show() }
+    private fun openMap(lat: Double, lon: Double, heading: Double = Double.NaN, title: String? = null) {
+        startActivity(Intent(this, MapActivity::class.java).putExtra("mode", "point")
+            .putExtra("lat", lat).putExtra("lon", lon).putExtra("heading", heading).putExtra("title", title))
     }
 
     private fun showVideo(it: ShotItem, pos: Int) {
@@ -663,6 +686,11 @@ class GalleryActivity : Activity() {
     override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
         if (rc == 7 && res == RESULT_OK) afterDelete()
         if (rc == 8 && res == RESULT_OK) { selected.clear(); cache.evictAll(); reload(); refreshSelection() }
+        if (rc == 10 && res == RESULT_OK) {
+            val base = data?.getStringExtra("base") ?: return
+            val i = items.indexOfFirst { it.base == base }
+            if (i >= 0) open(i)
+        }
         if (rc == 9 && res == RESULT_OK) {
             val base = data?.getStringExtra("base") ?: return
             cache.evictAll(); reload()

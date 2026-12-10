@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Arraste os cantos ou mova o quadro. O arquivo original é mantido; a edição é salva como um novo JPG.</string>
     <string name="ed_saving">Salvando…</string>
     <string name="ed_saved">Cópia editada salva</string>
+    <string name="map_btn">Mapa</string>
+    <string name="map_title">Mapa de fotos</string>
+    <string name="map_scanning">Lendo localizações: %1$d / %2$d</string>
+    <string name="map_count">Fotos com localização: %1$d</string>
+    <string name="map_none">Ainda não há fotos com localização. Ative “Salvar localização” nas configurações.</string>
+    <string name="map_other_app">Abrir em outro app</string>
+    <string name="compass">N,NE,L,SE,S,SO,O,NO</string>
+    <string name="heading_fmt">Direção %1$d° (%2$s)</string>
+    <string name="ed_straighten">Endireitar (ou gire com dois dedos)</string>
+    <string name="lp_hint">Botões com um canto ◢ fazem mais com um toque longo</string>
+    <string name="g_select_hint">Toque longo numa foto para selecionar várias</string>
 </resources>

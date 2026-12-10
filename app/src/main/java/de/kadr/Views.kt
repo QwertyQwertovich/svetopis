@@ -24,6 +24,7 @@ class OverlayView(ctx: Context) : View(ctx) {
     var focusColor = Color.WHITE; set(v) { field = v; invalidate() }
     private var focusAt = 0L
     var spotMode = false
+    var uiRotation = 0
     private var flashUntil = 0L
 
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -73,7 +74,7 @@ class OverlayView(ctx: Context) : View(ctx) {
                 focusPaint.color = levelPaint.color
                 c.drawCircle(cx, cy, context.dp(10f), focusPaint)
             }
-            if (!ok) c.drawText("%.1f°".format(dev), cx, cy - context.dp(10f), textPaint)
+            if (!ok) { c.save(); c.rotate(-uiRotation.toFloat(), cx, cy); c.drawText("%.1f°".format(dev), cx, cy - context.dp(14f), textPaint); c.restore() }
         }
         if (focusX >= 0) {
             val age = System.currentTimeMillis() - focusAt
@@ -279,14 +280,118 @@ class Chip(ctx: Context, text: String) : android.widget.TextView(ctx) {
 
     var on = false; set(v) { field = v; refresh() }
     var accent = 0xFFFFC94A.toInt()
+    var bgAlpha = 255; set(v) { field = v; refresh() }
+    /** draws a small corner mark: this button also does something on long press */
+    var longPress = false; set(v) { field = v; invalidate() }
+    private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val markPath = Path()
 
     fun refresh() {
         val d = android.graphics.drawable.GradientDrawable()
         d.cornerRadius = context.dp(18f)
         if (on) { d.setColor(accent); setTextColor(Color.BLACK) }
         else { d.setColor(0xFF2A2A2A.toInt()); setTextColor(Color.WHITE) }
+        d.alpha = bgAlpha
         background = d
+        invalidate()
     }
+
+    override fun onDraw(c: Canvas) {
+        super.onDraw(c)
+        if (!longPress) return
+        val w = width.toFloat(); val h = height.toFloat(); val s = context.dp(7f); val inset = context.dp(4f)
+        markPath.reset()
+        markPath.moveTo(w - inset, h - inset - s); markPath.lineTo(w - inset, h - inset); markPath.lineTo(w - inset - s, h - inset); markPath.close()
+        markPaint.color = if (on) 0x99000000.toInt() else 0xCCFFC94A.toInt()
+        c.drawPath(markPath, markPaint)
+    }
+}
+
+/**
+ * Two-finger zoom/pan for its single child (view transforms, so the child's own touch handling keeps working).
+ * One-finger pan only while zoomed. Reports two-finger rotation through onRotate.
+ */
+class ZoomLayout(ctx: Context) : android.widget.FrameLayout(ctx) {
+    var maxScale = 6f
+    var onRotate: ((Float) -> Unit)? = null
+    var onZoomChanged: ((Boolean) -> Unit)? = null
+    private var scale = 1f; private var tx = 0f; private var ty = 0f
+    val zoomed get() = scale > 1.02f
+    private var lastAngle = Float.NaN
+    private var lastX = 0f; private var lastY = 0f
+    private var panning = false
+    private val sd = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+            val ns = (scale * d.scaleFactor).coerceIn(1f, maxScale)
+            val k = ns / scale
+            // keep the focus point steady
+            val fx = d.focusX - width / 2f; val fy = d.focusY - height / 2f
+            tx = fx - (fx - tx) * k; ty = fy - (fy - ty) * k
+            scale = ns; apply(); return true
+        }
+    })
+
+    private fun child() = if (childCount > 0) getChildAt(0) else null
+
+    private fun apply() {
+        val c = child() ?: return
+        val maxX = width * (scale - 1) / 2f; val maxY = height * (scale - 1) / 2f
+        tx = tx.coerceIn(-maxX, maxX); ty = ty.coerceIn(-maxY, maxY)
+        c.pivotX = width / 2f; c.pivotY = height / 2f
+        c.scaleX = scale; c.scaleY = scale; c.translationX = tx; c.translationY = ty
+        onZoomChanged?.invoke(zoomed)
+    }
+
+    fun reset() { scale = 1f; tx = 0f; ty = 0f; apply() }
+
+    fun toggleZoom(x: Float, y: Float) {
+        if (zoomed) reset() else {
+            val ns = 2.5f
+            val fx = x - width / 2f; val fy = y - height / 2f
+            tx = -fx * (ns - 1); ty = -fy * (ns - 1); scale = ns; apply()
+        }
+    }
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (e.pointerCount >= 2) return true
+        if (zoomed && e.actionMasked == MotionEvent.ACTION_MOVE && panAllowed &&
+            (abs(e.x - lastX) > context.dp(6f) || abs(e.y - lastY) > context.dp(6f))) { panning = true; return true }
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) { lastX = e.x; lastY = e.y; panning = false }
+        return false
+    }
+
+    /** whether one finger pans when zoomed (off in crop mode, where one finger edits the frame) */
+    var panAllowed = true
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        sd.onTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> lastAngle = angle(e)
+            MotionEvent.ACTION_MOVE -> {
+                if (e.pointerCount >= 2) {
+                    val a = angle(e)
+                    if (!lastAngle.isNaN()) {
+                        var d = a - lastAngle
+                        if (d > 180) d -= 360; if (d < -180) d += 360
+                        onRotate?.invoke(d)
+                    }
+                    lastAngle = a
+                } else if (zoomed && !sd.isInProgress) {
+                    tx += e.x - lastX; ty += e.y - lastY; apply()
+                }
+                lastX = e.x; lastY = e.y
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                lastAngle = Float.NaN
+                val keep = if (e.actionIndex == 0) 1 else 0
+                lastX = e.getX(keep); lastY = e.getY(keep)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { lastAngle = Float.NaN; panning = false }
+        }
+        return true
+    }
+
+    private fun angle(e: MotionEvent) = Math.toDegrees(kotlin.math.atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())).toFloat()
 }
 
 /**

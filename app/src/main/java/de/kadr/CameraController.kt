@@ -102,6 +102,9 @@ class CameraController(private val ctx: Context) {
     @Volatile var location: android.location.Location? = null
     @Volatile var maxJpegBytes = 0L
     @Volatile var artist: String? = null
+    /** compass direction of the camera, degrees; trueNorth when corrected for declination */
+    @Volatile var heading: Double = Double.NaN
+    @Volatile var headingTrue = false
     @Volatile var watermark = false
     /** returns a small preview bitmap (display orientation) for DNG thumbnails; called on the main thread */
     var thumbProvider: (() -> android.graphics.Bitmap?)? = null
@@ -421,7 +424,7 @@ class CameraController(private val ctx: Context) {
 
     // ---------------- capture ----------------
 
-    private data class Tag(val base: String, val raw: Boolean, val jpeg: Boolean, val exifOrientation: Int, val first: Boolean, val loc: android.location.Location?)
+    private data class Tag(val base: String, val raw: Boolean, val jpeg: Boolean, val exifOrientation: Int, val first: Boolean, val loc: android.location.Location?, val heading: Double = Double.NaN, val headingTrue: Boolean = false)
     private class Pending(val tag: Tag) { var result: TotalCaptureResult? = null; var rawDone = false; var jpegDone = false; @Volatile var thumb: android.graphics.Bitmap? = null }
 
     private fun finish(ts: Long, p: Pending) {
@@ -451,7 +454,7 @@ class CameraController(private val ctx: Context) {
             270 -> ExifInterface.ORIENTATION_ROTATE_270
             else -> ExifInterface.ORIENTATION_NORMAL
         }
-        return Tag(base, wantRaw, wantJpeg, exif, first, location)
+        return Tag(base, wantRaw, wantJpeg, exif, first, location, heading, headingTrue)
     }
 
     private fun rotation(deviceRot: Int) =
@@ -572,8 +575,13 @@ class CameraController(private val ctx: Context) {
                 }.onFailure { Log.e(TAG, "shrink", it) }
                 val reencoded = data !== bytes
                 val uri = write("$base.jpg", "image/jpeg") { it.write(data) }
-                if (uri != null && (reencoded || who != null)) runCatching {
+                val hd = p?.tag?.heading ?: Double.NaN
+                if (uri != null && (reencoded || who != null || !hd.isNaN())) runCatching {
                     val extra = HashMap<String, String>()
+                    if (!hd.isNaN()) {
+                        extra[ExifInterface.TAG_GPS_IMG_DIRECTION] = "${(((hd % 360) + 360) % 360 * 100).toInt()}/100"
+                        extra[ExifInterface.TAG_GPS_IMG_DIRECTION_REF] = if (p?.tag?.headingTrue == true) "T" else "M"
+                    }
                     who?.let { extra[ExifInterface.TAG_ARTIST] = it; extra[ExifInterface.TAG_COPYRIGHT] = "© $it" }
                     ExifTools.copy(ExifTools.read(bytes), ctx.contentResolver, uri, null, extra)
                 }
@@ -600,6 +608,7 @@ class CameraController(private val ctx: Context) {
                 var bytes = bos.toByteArray()
                 if (fixRawColor) DngFix.fixCalibration(bytes)
                 artist?.takeIf { it.isNotBlank() }?.let { a -> bytes = DngFix.setAscii(bytes, mapOf(315 to a, 33432 to "© $a")) }
+                if (!p.tag.heading.isNaN() && p.tag.loc != null) bytes = DngFix.setGpsDirection(bytes, p.tag.heading, p.tag.headingTrue)
                 val uri = write("${p.tag.base}.dng", "image/x-adobe-dng") { it.write(bytes) }
                 if (uri != null) main.post { onSaved?.invoke(uri, true, null) }
             } catch (e: Exception) {

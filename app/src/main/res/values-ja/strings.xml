@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">角をドラッグするか枠を動かします。元のファイルは残り、編集は新しいJPGとして保存されます。</string>
     <string name="ed_saving">保存中…</string>
     <string name="ed_saved">編集したコピーを保存しました</string>
+    <string name="map_btn">地図</string>
+    <string name="map_title">写真マップ</string>
+    <string name="map_scanning">位置情報を読み込み中: %1$d / %2$d</string>
+    <string name="map_count">位置情報付き: %1$d</string>
+    <string name="map_none">位置情報付きの写真はまだありません。設定で「位置情報を保存」をオンにしてください。</string>
+    <string name="map_other_app">他のアプリで開く</string>
+    <string name="compass">北,北東,東,南東,南,南西,西,北西</string>
+    <string name="heading_fmt">方向 %1$d°（%2$s）</string>
+    <string name="ed_straighten">傾き補正（2本指でも回転）</string>
+    <string name="lp_hint">角マーク ◢ のボタンは長押しで追加機能があります</string>
+    <string name="g_select_hint">写真を長押しで複数選択</string>
 </resources>

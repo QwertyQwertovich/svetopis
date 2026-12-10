@@ -146,7 +146,7 @@ class SettingsActivity : Activity() {
                 setPadding(0, dpi(4f), 0, dpi(4f))
             }
             val cb = CheckBox(this).apply {
-                text = p.name; setTextColor(Color.WHITE); textSize = 16f; isChecked = p.visible
+                text = p.displayName(this@SettingsActivity); setTextColor(Color.WHITE); textSize = 16f; isChecked = p.visible
                 setOnCheckedChangeListener { v, on ->
                     if (!on && list.count { it.visible } <= 1) {
                         v.isChecked = true

@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Köşeleri sürükle veya çerçeveyi taşı. Orijinal dosya kalır; düzenleme yeni bir JPG olarak kaydedilir.</string>
     <string name="ed_saving">Kaydediliyor…</string>
     <string name="ed_saved">Düzenlenmiş kopya kaydedildi</string>
+    <string name="map_btn">Harita</string>
+    <string name="map_title">Fotoğraf haritası</string>
+    <string name="map_scanning">Konumlar okunuyor: %1$d / %2$d</string>
+    <string name="map_count">Konumlu çekimler: %1$d</string>
+    <string name="map_none">Henüz konumlu çekim yok. Ayarlardan “Konumu kaydet”i aç.</string>
+    <string name="map_other_app">Başka uygulamada aç</string>
+    <string name="compass">K,KD,D,GD,G,GB,B,KB</string>
+    <string name="heading_fmt">Yön %1$d° (%2$s)</string>
+    <string name="ed_straighten">Düzelt (veya iki parmakla döndür)</string>
+    <string name="lp_hint">Köşe işaretli ◢ düğmeler uzun basınca daha fazlasını yapar</string>
+    <string name="g_select_hint">Birden fazla seçmek için fotoğrafa uzun bas</string>
 </resources>

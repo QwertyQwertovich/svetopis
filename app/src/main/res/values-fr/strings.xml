@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Tirez les coins ou déplacez le cadre. Le fichier d\'origine est conservé ; la retouche est enregistrée dans un nouveau JPG.</string>
     <string name="ed_saving">Enregistrement…</string>
     <string name="ed_saved">Copie retouchée enregistrée</string>
+    <string name="map_btn">Carte</string>
+    <string name="map_title">Carte des photos</string>
+    <string name="map_scanning">Lecture des positions : %1$d / %2$d</string>
+    <string name="map_count">Photos géolocalisées : %1$d</string>
+    <string name="map_none">Pas encore de photos géolocalisées. Activez « Enregistrer la position » dans les réglages.</string>
+    <string name="map_other_app">Ouvrir dans une autre appli</string>
+    <string name="compass">N,NE,E,SE,S,SO,O,NO</string>
+    <string name="heading_fmt">Direction %1$d° (%2$s)</string>
+    <string name="ed_straighten">Redresser (ou tourner à deux doigts)</string>
+    <string name="lp_hint">Les boutons avec un coin ◢ offrent plus par appui long</string>
+    <string name="g_select_hint">Appui long sur une photo pour en sélectionner plusieurs</string>
 </resources>

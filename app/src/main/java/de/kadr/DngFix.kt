@@ -85,4 +85,43 @@ object DngFix {
         ByteBuffer.wrap(res).order(ByteOrder.LITTLE_ENDIAN).putInt(4, newStart)
         return res
     }
+
+    /**
+     * Adds GPSImgDirection (+Ref) to the GPS IFD of a DNG written by DngCreator. The GPS IFD is copied to the
+     * end of the file with the new entries and the GPSInfo pointer in IFD0 is updated in place.
+     */
+    fun setGpsDirection(d: ByteArray, deg: Double, trueNorth: Boolean): ByteArray {
+        if (d.size < 16 || d[0] != 'I'.code.toByte()) return d
+        val b = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN)
+        val ifd0 = b.getInt(4)
+        val n0 = b.getShort(ifd0).toInt() and 0xFFFF
+        var gpsEntry = -1
+        for (i in 0 until n0) { val e = ifd0 + 2 + 12 * i; if ((b.getShort(e).toInt() and 0xFFFF) == 34853) gpsEntry = e }
+        if (gpsEntry < 0) return d
+        val gps = b.getInt(gpsEntry + 8)
+        val n = b.getShort(gps).toInt() and 0xFFFF
+        val entries = java.util.TreeMap<Int, ByteArray>()
+        for (i in 0 until n) { val e = gps + 2 + 12 * i; entries[b.getShort(e).toInt() and 0xFFFF] = d.copyOfRange(e, e + 12) }
+        val start = d.size + (d.size and 1)
+        val count = (entries.keys + listOf(16, 17)).toSet().size
+        val dataPos = start + 2 + 12 * count + 4
+        entries[16] = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(16); putShort(2); putInt(2); put((if (trueNorth) 'T' else 'M').code.toByte()); put(0); put(0); put(0)
+        }.array()
+        entries[17] = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).apply {
+            putShort(17); putShort(5); putInt(1); putInt(dataPos)
+        }.array()
+        val out = ByteBuffer.allocate(start - d.size + 2 + 12 * entries.size + 4 + 8).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(start - d.size) { out.put(0) }
+        out.putShort(entries.size.toShort())
+        for (v in entries.values) out.put(v)
+        out.putInt(0)
+        out.putInt((((deg % 360) + 360) % 360 * 100).roundToIntSafe()); out.putInt(100)
+        val res = d.copyOf(d.size + out.capacity())
+        System.arraycopy(out.array(), 0, res, d.size, out.capacity())
+        ByteBuffer.wrap(res).order(ByteOrder.LITTLE_ENDIAN).putInt(gpsEntry + 8, start)
+        return res
+    }
+
+    private fun Double.roundToIntSafe() = kotlin.math.round(this).toInt()
 }

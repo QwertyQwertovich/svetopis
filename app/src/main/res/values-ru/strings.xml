@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Тяни за углы или двигай рамку. Исходный файл остаётся, правка сохраняется отдельным JPG.</string>
     <string name="ed_saving">Сохраняю…</string>
     <string name="ed_saved">Копия с правками сохранена</string>
+    <string name="map_btn">Карта</string>
+    <string name="map_title">Фото на карте</string>
+    <string name="map_scanning">Читаю геометки: %1$d / %2$d</string>
+    <string name="map_count">Снимков с геометкой: %1$d</string>
+    <string name="map_none">Пока нет снимков с геометкой. Включи «Сохранять геопозицию» в настройках.</string>
+    <string name="map_other_app">Открыть в другом приложении</string>
+    <string name="compass">С,СВ,В,ЮВ,Ю,ЮЗ,З,СЗ</string>
+    <string name="heading_fmt">Направление %1$d° (%2$s)</string>
+    <string name="ed_straighten">Наклон (или поверни двумя пальцами)</string>
+    <string name="lp_hint">Кнопки с уголком ◢ делают больше при долгом нажатии</string>
+    <string name="g_select_hint">Долгое нажатие на фото — выбор нескольких</string>
 </resources>

@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Przeciągaj rogi lub przesuwaj ramkę. Oryginał zostaje, edycja zapisuje się jako nowy JPG.</string>
     <string name="ed_saving">Zapisywanie…</string>
     <string name="ed_saved">Zapisano edytowaną kopię</string>
+    <string name="map_btn">Mapa</string>
+    <string name="map_title">Mapa zdjęć</string>
+    <string name="map_scanning">Odczyt lokalizacji: %1$d / %2$d</string>
+    <string name="map_count">Zdjęcia z lokalizacją: %1$d</string>
+    <string name="map_none">Brak zdjęć z lokalizacją. Włącz „Zapisuj lokalizację” w ustawieniach.</string>
+    <string name="map_other_app">Otwórz w innej aplikacji</string>
+    <string name="compass">N,NE,E,SE,S,SW,W,NW</string>
+    <string name="heading_fmt">Kierunek %1$d° (%2$s)</string>
+    <string name="ed_straighten">Prostowanie (lub obróć dwoma palcami)</string>
+    <string name="lp_hint">Przyciski z rożkiem ◢ robią więcej po przytrzymaniu</string>
+    <string name="g_select_hint">Przytrzymaj zdjęcie, aby zaznaczyć kilka</string>
 </resources>

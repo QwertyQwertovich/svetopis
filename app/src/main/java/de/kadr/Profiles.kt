@@ -40,8 +40,18 @@ data class Profile(
     var burst: Int = 1,
     var noiseReduction: Int = 1, // 0 off, 1 fast, 2 high quality
     var format: Fmt? = null, // null = keep the format chosen in the top bar
-    var visible: Boolean = true
+    var visible: Boolean = true,
+    /** built-in preset id; its name is shown translated until the user renames it */
+    var preset: String? = null
 ) {
+    fun displayName(c: Context): String = when (preset) {
+        "universal" -> c.getString(R.string.p_universal)
+        "motion" -> c.getString(R.string.p_motion)
+        "clean" -> c.getString(R.string.p_clean)
+        "tripod" -> c.getString(R.string.p_tripod)
+        else -> name
+    }
+
     fun copyDeep() = copy(points = points.toMutableList())
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -53,12 +63,22 @@ data class Profile(
         put("nr", noiseReduction)
         put("format", format?.name ?: "")
         put("visible", visible)
+        put("preset", preset ?: "")
         put("points", JSONArray().apply {
             points.forEach { put(JSONObject().put("t", it.t).put("iso", it.iso)) }
         })
     }
 
     companion object {
+        /** profiles saved before presets had ids: recognise the original names */
+        private fun legacyPreset(n: String) = when (n) {
+            "Универсал", "Everyday" -> "universal"
+            "Движение", "Motion" -> "motion"
+            "Чистый ISO", "Clean ISO" -> "clean"
+            "Штатив / ночь", "Tripod / night" -> "tripod"
+            else -> null
+        }
+
         fun fromJson(o: JSONObject): Profile {
             val arr = o.getJSONArray("points")
             val pts = MutableList(arr.length()) {
@@ -70,7 +90,8 @@ data class Profile(
                 runCatching { Wb.valueOf(o.getString("wb")) }.getOrDefault(Wb.AUTO),
                 o.optInt("burst", 1), o.optInt("nr", 1),
                 o.optString("format").takeIf { it.isNotEmpty() }?.let { runCatching { Fmt.valueOf(it) }.getOrNull() },
-                o.optBoolean("visible", true)
+                o.optBoolean("visible", true),
+                o.optString("preset").takeIf { it.isNotEmpty() } ?: legacyPreset(o.getString("name"))
             )
         }
     }
@@ -80,16 +101,16 @@ object Presets {
     fun all(c: Context): List<Profile> = listOf(
         Profile(c.getString(R.string.p_universal), mutableListOf(
             PPoint(1 / 4000.0, 100.0), PPoint(1 / 250.0, 100.0), PPoint(1 / 125.0, 400.0),
-            PPoint(1 / 60.0, 800.0), PPoint(1 / 30.0, 3200.0), PPoint(1 / 15.0, 6400.0))),
+            PPoint(1 / 60.0, 800.0), PPoint(1 / 30.0, 3200.0), PPoint(1 / 15.0, 6400.0)), preset = "universal"),
         Profile(c.getString(R.string.p_motion), mutableListOf(
             PPoint(1 / 8000.0, 100.0), PPoint(1 / 1000.0, 100.0), PPoint(1 / 1000.0, 1600.0),
-            PPoint(1 / 500.0, 3200.0), PPoint(1 / 250.0, 6400.0)), burst = 5),
+            PPoint(1 / 500.0, 3200.0), PPoint(1 / 250.0, 6400.0)), burst = 5, preset = "motion"),
         Profile(c.getString(R.string.p_clean), mutableListOf(
             PPoint(1 / 4000.0, 100.0), PPoint(1 / 30.0, 100.0), PPoint(1 / 15.0, 200.0),
-            PPoint(1 / 8.0, 800.0), PPoint(1 / 4.0, 1600.0)), noiseReduction = 0, format = Fmt.RAW),
+            PPoint(1 / 8.0, 800.0), PPoint(1 / 4.0, 1600.0)), noiseReduction = 0, format = Fmt.RAW, preset = "clean"),
         Profile(c.getString(R.string.p_tripod), mutableListOf(
             PPoint(1 / 1000.0, 100.0), PPoint(4.0, 100.0), PPoint(10.0, 200.0)),
-            noiseReduction = 0, format = Fmt.RAW)
+            noiseReduction = 0, format = Fmt.RAW, preset = "tripod")
     )
 }
 

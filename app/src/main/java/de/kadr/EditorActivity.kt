@@ -24,6 +24,7 @@ class Adjust {
     var temp = 0.0; var tint = 0.0; var saturation = 0.0; var vibrance = 0.0
     var vignette = 0.0
     var rotation = 0 // 0, 90, 180, 270
+    var straighten = 0.0 // fine rotation, degrees
     var crop = RectF(0f, 0f, 1f, 1f) // normalised, in the rotated image
 
     fun isIdentityTone() = exposure == 0.0 && contrast == 0.0 && highlights == 0.0 && shadows == 0.0 &&
@@ -90,6 +91,21 @@ object Develop {
         if (deg == 0) return src
         val m = Matrix().apply { postRotate(deg.toFloat()) }
         return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true).copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    /** Rotates by a small angle and scales up just enough that no empty corners show. */
+    fun straighten(src: Bitmap, deg: Double): Bitmap {
+        if (abs(deg) < 0.05) return src
+        val w = src.width.toDouble(); val h = src.height.toDouble()
+        val a = Math.toRadians(abs(deg))
+        val s = max((w * cos(a) + h * sin(a)) / w, (w * sin(a) + h * cos(a)) / h)
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.translate((w / 2).toFloat(), (h / 2).toFloat())
+        c.rotate(deg.toFloat()); c.scale(s.toFloat(), s.toFloat())
+        c.translate((-w / 2).toFloat(), (-h / 2).toFloat())
+        c.drawBitmap(src, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        return out
     }
 
     fun crop(src: Bitmap, r: RectF): Bitmap {
@@ -205,6 +221,9 @@ class EditorActivity : Activity() {
     private val a = Adjust()
     private lateinit var img: ImageView
     private lateinit var cropView: CropView
+    private lateinit var zoomBox: ZoomLayout
+    private var straightLabel: TextView? = null
+    private var straightSeek: SeekBar? = null
     private lateinit var panel: LinearLayout
     private var renderToken = 0
     private var rendering = false
@@ -230,6 +249,7 @@ class EditorActivity : Activity() {
         root.addView(top)
 
         val stage = FrameLayout(this)
+        zoomBox = ZoomLayout(this)
         img = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         stage.addView(img, FrameLayout.LayoutParams(-1, -1))
         cropView = CropView(this).apply { onChange = { } }
@@ -242,7 +262,9 @@ class EditorActivity : Activity() {
             }
             true
         }
-        root.addView(stage, LinearLayout.LayoutParams(-1, 0, 1f))
+        zoomBox.addView(stage, FrameLayout.LayoutParams(-1, -1))
+        zoomBox.onRotate = { d -> if (cropView.editing) setStraighten(a.straighten + d) }
+        root.addView(zoomBox, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dpi(8f), 0, dpi(4f)) }
         val tabChips = ArrayList<Chip>()
@@ -288,8 +310,9 @@ class EditorActivity : Activity() {
         val r = rotated ?: return
         rendering = true; dirty = false
         val snap = copyAdjust()
+        val st = a.straighten
         io.execute {
-            val out = r.copy(Bitmap.Config.ARGB_8888, true)
+            val out = Develop.straighten(r, st).let { b -> if (b === r) r.copy(Bitmap.Config.ARGB_8888, true) else b }
             Develop.apply(out, snap)
             ui.post {
                 rendering = false
@@ -338,7 +361,7 @@ class EditorActivity : Activity() {
     private fun hint(t: String) = panel.addView(TextView(this).apply { text = t; setTextColor(0xFF888888.toInt()); textSize = 12f; setPadding(0, dpi(8f), 0, 0) })
 
     private fun showLight() {
-        panel.removeAllViews(); cropView.editing = false
+        panel.removeAllViews(); cropView.editing = false; zoomBox.panAllowed = true
         slider(getString(R.string.ed_exposure), { a.exposure }, { a.exposure = it }, 2.0) { "%+.1f EV".format(it) }
         slider(getString(R.string.ed_contrast), { a.contrast }, { a.contrast = it })
         slider(getString(R.string.ed_highlights), { a.highlights }, { a.highlights = it })
@@ -350,7 +373,7 @@ class EditorActivity : Activity() {
     }
 
     private fun showColor() {
-        panel.removeAllViews(); cropView.editing = false
+        panel.removeAllViews(); cropView.editing = false; zoomBox.panAllowed = true
         slider(getString(R.string.ed_temp), { a.temp }, { a.temp = it })
         slider(getString(R.string.ed_tint), { a.tint }, { a.tint = it })
         slider(getString(R.string.ed_vibrance), { a.vibrance }, { a.vibrance = it })
@@ -359,7 +382,7 @@ class EditorActivity : Activity() {
     }
 
     private fun showCrop() {
-        panel.removeAllViews(); cropView.editing = true
+        panel.removeAllViews(); cropView.editing = true; zoomBox.panAllowed = false
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chips = ArrayList<Chip>()
         val r = rotated
@@ -377,8 +400,29 @@ class EditorActivity : Activity() {
         rot.addView(Chip(this, "⟳ 90°").apply { setOnClickListener { rotateBy(90) } }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(6f) })
         rot.addView(Chip(this, getString(R.string.ed_crop_reset)).apply { setOnClickListener { cropView.setAspectAndFit(0f); a.crop = RectF(0f, 0f, 1f, 1f); chips.forEachIndexed { i, c -> c.on = i == 0 } } })
         panel.addView(rot)
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(12f), 0, 0) }
+        head.addView(TextView(this).apply { text = getString(R.string.ed_straighten); setTextColor(Color.WHITE); textSize = 14f }, LinearLayout.LayoutParams(0, -2, 1f))
+        straightLabel = TextView(this).apply { setTextColor(0xFFFFC94A.toInt()); textSize = 14f; text = "%+.1f°".format(a.straighten) }
+        head.addView(straightLabel)
+        panel.addView(head)
+        straightSeek = SeekBar(this).apply {
+            max = 900; progress = ((a.straighten + 45) * 10).roundToInt()
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) { if (u) setStraighten(p / 10.0 - 45) }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        panel.addView(straightSeek)
         cropView.onChange = { a.crop = RectF(cropView.rect) }
         hint(getString(R.string.ed_crop_hint))
+    }
+
+    private fun setStraighten(v: Double) {
+        a.straighten = v.coerceIn(-45.0, 45.0)
+        straightLabel?.text = "%+.1f°".format(a.straighten)
+        straightSeek?.progress = ((a.straighten + 45) * 10).roundToInt()
+        requestRender()
     }
 
     private fun rotateBy(d: Int) {
@@ -391,7 +435,8 @@ class EditorActivity : Activity() {
         val rot = a.rotation
         a.exposure = 0.0; a.contrast = 0.0; a.highlights = 0.0; a.shadows = 0.0; a.whites = 0.0; a.blacks = 0.0
         a.temp = 0.0; a.tint = 0.0; a.saturation = 0.0; a.vibrance = 0.0; a.vignette = 0.0
-        a.crop = RectF(0f, 0f, 1f, 1f); a.rotation = 0
+        a.crop = RectF(0f, 0f, 1f, 1f); a.rotation = 0; a.straighten = 0.0
+        zoomBox.reset()
         cropView.aspect = 0f
         if (rot != 0) applyRotation() else { cropView.rect = RectF(a.crop); cropView.invalidate(); requestRender() }
         showLight()
@@ -413,11 +458,12 @@ class EditorActivity : Activity() {
 
     private fun save() {
         val dlg = AlertDialog.Builder(this).setMessage(getString(R.string.ed_saving)).setCancelable(false).show()
-        val snap = copyAdjust().also { it.rotation = a.rotation; it.crop = RectF(a.crop) }
+        val snap = copyAdjust().also { it.rotation = a.rotation; it.crop = RectF(a.crop); it.straighten = a.straighten }
         io.execute {
             val r = runCatching {
                 var full = PhotoIO.decodeFull(this, src)
                 full = Develop.rotate(full, snap.rotation)
+                full = Develop.straighten(full, snap.straighten)
                 full = Develop.crop(full, snap.crop)
                 Develop.apply(full, snap)
                 val name = uniqueName()

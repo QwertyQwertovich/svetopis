@@ -52,6 +52,11 @@ class MainActivity : Activity() {
     private lateinit var segFmt: View
     private lateinit var dialBox: LinearLayout
     private var videoMode = false
+    private lateinit var profLine: LinearLayout
+    private lateinit var sideReadout: TextView
+    private lateinit var previewBox: FrameLayout
+    private val rotating = ArrayList<View>()
+    private var uiRot = 0
     private var recStart = 0L
     private lateinit var wbChip: Chip; private lateinit var timerChip: Chip; private lateinit var afChip: Chip; private lateinit var meterChip: Chip
 
@@ -105,7 +110,8 @@ class MainActivity : Activity() {
         orient = object : OrientationEventListener(this) {
             override fun onOrientationChanged(o: Int) {
                 if (o == ORIENTATION_UNKNOWN) return
-                deviceRot = ((o + 45) / 90 * 90) % 360
+                val r = ((o + 45) / 90 * 90) % 360
+                if (r != deviceRot) { deviceRot = r; applyUiRotation() }
             }
         }
         cam.onOpened = { m -> opened = true; onModuleOpened(m) }
@@ -122,6 +128,10 @@ class MainActivity : Activity() {
         }
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 1)
         if (settings.autoUpdate) Updater.check(this, true)
+        if (!prefs.getBoolean("lpHint", false)) {
+            prefs.edit().putBoolean("lpHint", true).apply()
+            ui.postDelayed({ Toast.makeText(this, getString(R.string.lp_hint), Toast.LENGTH_LONG).show() }, 1500)
+        }
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
@@ -148,6 +158,9 @@ class MainActivity : Activity() {
         sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)?.let {
             sensors.registerListener(gravity, it, SensorManager.SENSOR_DELAY_UI)
         }
+        sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
+            sensors.registerListener(compass, it, SensorManager.SENSOR_DELAY_UI)
+        }
         orient.enable()
         if (texture.isAvailable) openCamera()
         ui.post(meterLoop)
@@ -156,6 +169,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         sensors.unregisterListener(gravity)
+        sensors.unregisterListener(compass)
         stopLocation()
         orient.disable()
         ui.removeCallbacks(meterLoop)
@@ -181,6 +195,48 @@ class MainActivity : Activity() {
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
 
+    private val rotM = FloatArray(9)
+    /** Compass direction the back camera looks at: the device -Z axis projected on the ground. */
+    private val compass = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            SensorManager.getRotationMatrixFromVector(rotM, e.values)
+            var east = -rotM[2].toDouble(); var north = -rotM[5].toDouble()
+            if (cam.module.front) { east = -east; north = -north }
+            if (hypot(east, north) < 0.25) { cam.heading = Double.NaN; return } // pointing straight up or down
+            var deg = Math.toDegrees(atan2(east, north))
+            val loc = cam.location
+            if (loc != null) {
+                deg += android.hardware.GeomagneticField(loc.latitude.toFloat(), loc.longitude.toFloat(), loc.altitude.toFloat(), System.currentTimeMillis()).declination
+                cam.headingTrue = true
+            } else cam.headingTrue = false
+            cam.heading = ((deg % 360) + 360) % 360
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
+
+    /** Landscape: icons and texts turn with the phone, the exposure line moves to the long edge. */
+    private fun applyUiRotation() {
+        val target = -deviceRot.toFloat()
+        uiRot = deviceRot
+        val all = rotating + (0 until profileRow.childCount).map { profileRow.getChildAt(it) }
+        for (v in all) {
+            var from = v.rotation % 360; var to = target
+            while (to - from > 180) to -= 360
+            while (to - from < -180) to += 360
+            v.rotation = from
+            v.animate().rotation(to).setDuration(220).start()
+        }
+        val land = deviceRot == 90 || deviceRot == 270
+        readout.visibility = if (land) View.INVISIBLE else View.VISIBLE
+        sideReadout.visibility = if (land) View.VISIBLE else View.GONE
+        sideReadout.rotation = target
+        sideReadout.post {
+            val off = previewBox.width / 2f - sideReadout.height / 2f - dp(10f)
+            sideReadout.translationX = if (deviceRot == 90) off else -off
+        }
+        overlay.uiRotation = deviceRot
+    }
+
     // ------------------------------------------------------------------ UI
 
     private fun dpi(v: Float) = dp(v).roundToInt()
@@ -194,7 +250,8 @@ class MainActivity : Activity() {
         // ---- top bar
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpi(8f), dpi(6f), dpi(8f), dpi(6f))
+            setPadding(dpi(8f), dpi(8f), dpi(8f), dpi(14f))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99000000.toInt(), 0x00000000))
         }
         val seg = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -213,7 +270,6 @@ class MainActivity : Activity() {
         for (c in listOf(gridChip, histChip, levelChip)) {
             top.addView(c, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(6f) })
         }
-        root.addView(top)
 
         // ---- preview
         val sw = resources.displayMetrics.widthPixels
@@ -229,11 +285,18 @@ class MainActivity : Activity() {
         overlay = OverlayView(this)
         pv.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         hist = HistogramView(this)
-        pv.addView(hist, FrameLayout.LayoutParams(dpi(132f), dpi(72f)).apply { leftMargin = dpi(8f); topMargin = dpi(8f) })
+        pv.addView(hist, FrameLayout.LayoutParams(dpi(132f), dpi(72f)).apply { leftMargin = dpi(8f); topMargin = dpi(62f) })
         countdown = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 96f; gravity = Gravity.CENTER; setShadowLayer(12f, 0f, 0f, Color.BLACK)
         }
         pv.addView(countdown, FrameLayout.LayoutParams(-1, -1))
+        pv.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        previewBox = pv
+        sideReadout = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 15f; setShadowLayer(6f, 0f, 0f, Color.BLACK)
+            typeface = android.graphics.Typeface.MONOSPACE; visibility = View.GONE; maxLines = 1
+        }
+        pv.addView(sideReadout, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
         val bottomOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -255,8 +318,7 @@ class MainActivity : Activity() {
         bottomOverlay.addView(readout)
         moduleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, 0, 0, dpi(8f)) }
         cam.modules.forEachIndexed { i, m ->
-            val c = Chip(this, m.label).apply { setOnClickListener { switchModule(i) }; textSize = 13f }
-            (c.background as GradientDrawable).alpha = 210
+            val c = Chip(this, m.label).apply { setOnClickListener { switchModule(i) }; textSize = 13f; bgAlpha = 210 }
             moduleRow.addView(c, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(3f); rightMargin = dpi(3f) })
         }
         wbDial = DialView(this, getString(R.string.dial_wb), true).apply {
@@ -290,6 +352,7 @@ class MainActivity : Activity() {
                 if (cam.wbKelvin != null) { cam.setKelvin(null); wbDial.setAuto(); wbDial.visibility = View.GONE; refreshChips() }
                 else setWb(Wb.values()[(wb.ordinal + 1) % Wb.values().size])
             }
+            longPress = true
             setOnLongClickListener {
                 wbDial.visibility = if (wbDial.visibility == View.VISIBLE) View.GONE else View.VISIBLE
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); true
@@ -297,19 +360,21 @@ class MainActivity : Activity() {
         }
         bktChip = Chip(this, "").apply {
             setOnClickListener { prefs.edit().putBoolean("bkt", !prefs.getBoolean("bkt", false)).apply(); refreshChips() }
+            longPress = true
             setOnLongClickListener { askBracket(); true }
         }
         snapChip = Chip(this, getString(R.string.snap_photo)).apply { setOnClickListener { cam.snapshot(deviceRot) } }
         timerChip = Chip(this, "").apply {
             setOnClickListener { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 }; refreshChips() }
+            longPress = true
             setOnLongClickListener { askTimer(); true }
         }
         for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, snapChip)) {
-            c.textSize = 13f
-            (c.background as GradientDrawable).alpha = 200
-            side.addView(c, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dpi(6f) })
+            c.textSize = 13f; c.bgAlpha = 200; c.maxLines = 1
+            c.setPadding(dpi(6f), dpi(7f), dpi(6f), dpi(7f))
+            side.addView(c, LinearLayout.LayoutParams(dpi(104f), -2).apply { bottomMargin = dpi(6f) })
         }
-        pv.addView(side, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = dpi(8f); rightMargin = dpi(8f) })
+        pv.addView(side, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.TOP).apply { topMargin = dpi(62f); rightMargin = dpi(8f) })
 
         val gd = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
@@ -349,14 +414,14 @@ class MainActivity : Activity() {
         }
         dialBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (d in listOf(sDial, isoDial, evDial)) {
-            dialBox.addView(d, LinearLayout.LayoutParams(-1, dpi(46f)).apply { topMargin = dpi(2f) })
+            dialBox.addView(d, LinearLayout.LayoutParams(-1, dpi(44f)).apply { topMargin = dpi(2f) })
         }
         ctl.addView(dialBox)
 
-        val profLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(8f), 0, 0, 0) }
+        profLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(8f), 0, 0, 0) }
         val add = Chip(this, getString(R.string.add_profile)).apply { textSize = 13f; on = false; setOnClickListener { editProfile(-1) } }
         add.accent = 0xFF5CE07A.toInt()
-        profLine.addView(add, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(6f) })
+        profLine.addView(add, LinearLayout.LayoutParams(-2, dpi(36f)).apply { rightMargin = dpi(6f) })
         val ps = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         profileRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dpi(8f), 0, dpi(8f), 0) }
         ps.addView(profileRow)
@@ -370,7 +435,7 @@ class MainActivity : Activity() {
             clipToOutline = true
             setOnClickListener { openLast() }
         }
-        bottom.addView(thumb, FrameLayout.LayoutParams(dpi(54f), dpi(54f), Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = dpi(28f) })
+        bottom.addView(thumb, FrameLayout.LayoutParams(dpi(56f), dpi(56f), Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = dpi(24f) })
         shutterBtn = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL; setColor(Color.WHITE); setStroke(dpi(5f), 0xFF777777.toInt())
@@ -378,12 +443,12 @@ class MainActivity : Activity() {
         }
         setupShutter()
         bottom.addView(shutterBtn, FrameLayout.LayoutParams(dpi(76f), dpi(76f), Gravity.CENTER))
-        val edit = Chip(this, "⚙").apply { textSize = 18f; setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) } }
-        modeChip = Chip(this, "").apply { textSize = 13f; setOnClickListener { setVideoMode(!videoMode) } }
-        val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        rightCol.addView(modeChip, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dpi(6f) })
-        rightCol.addView(edit)
-        bottom.addView(rightCol, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dpi(18f) })
+        val edit = Chip(this, "⚙").apply { textSize = 20f; setPadding(0, 0, 0, 0); setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) } }
+        modeChip = Chip(this, "").apply { textSize = 20f; setPadding(0, 0, 0, 0); setOnClickListener { setVideoMode(!videoMode) } }
+        val rightRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        rightRow.addView(modeChip, LinearLayout.LayoutParams(dpi(52f), dpi(52f)).apply { rightMargin = dpi(10f) })
+        rightRow.addView(edit, LinearLayout.LayoutParams(dpi(52f), dpi(52f)))
+        bottom.addView(rightRow, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dpi(16f) })
         ctl.addView(bottom, LinearLayout.LayoutParams(-1, 0, 1f))
 
         root.addView(ctl, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -395,6 +460,9 @@ class MainActivity : Activity() {
         setFormat(fmt, false)
         refreshModules()
         buildProfileRow()
+        rotating.clear()
+        rotating += fmtChips.values; rotating += listOf(gridChip, histChip, levelChip, afChip, meterChip, wbChip, timerChip, bktChip, snapChip, thumb, modeChip, edit, hist, countdown)
+        for (i in 0 until moduleRow.childCount) rotating += moduleRow.getChildAt(i)
     }
 
     private fun buildProfileRow() {
@@ -402,12 +470,14 @@ class MainActivity : Activity() {
         profileRow.removeAllViews()
         profiles.forEachIndexed { i, p ->
             if (!p.visible) return@forEachIndexed
-            val c = Chip(this, p.name).apply {
+            val c = Chip(this, p.displayName(this)).apply {
                 on = i == profIdx
+                longPress = true
+                rotation = -uiRot.toFloat()
                 setOnClickListener { profIdx = i; store.selected = i; buildProfileRow(); applyProfile(true) }
                 setOnLongClickListener { editProfile(i); true }
             }
-            profileRow.addView(c, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(6f) })
+            profileRow.addView(c, LinearLayout.LayoutParams(-2, dpi(36f)).apply { rightMargin = dpi(6f) })
         }
     }
 
@@ -427,7 +497,7 @@ class MainActivity : Activity() {
         manualT = null; manualIso = null
         evDial.setManual(ev); sDial.setAuto(); isoDial.setAuto()
         refreshChips(); recompute()
-        if (fromTap) Toast.makeText(this, getString(R.string.profile_toast, p.name), Toast.LENGTH_SHORT).show()
+        if (fromTap) Toast.makeText(this, getString(R.string.profile_toast, p.displayName(this)), Toast.LENGTH_SHORT).show()
     }
 
     private fun setFormat(f: Fmt, save: Boolean) {
@@ -446,7 +516,9 @@ class MainActivity : Activity() {
         bktChip.on = bkt
         bktChip.visibility = if (videoMode) View.GONE else View.VISIBLE
         snapChip.visibility = if (videoMode) View.VISIBLE else View.GONE
-        modeChip.text = if (videoMode) getString(R.string.mode_photo) else getString(R.string.mode_video)
+        meterChip.visibility = if (videoMode) View.GONE else View.VISIBLE
+        if (::profLine.isInitialized) profLine.visibility = if (videoMode) View.INVISIBLE else View.VISIBLE
+        modeChip.text = if (videoMode) "📷" else "🎬"
         timerChip.text = if (timer == 0) getString(R.string.timer_off) else getString(R.string.timer_s, timer)
         afChip.text = when {
             cam.isManualFocus -> "MF"
@@ -474,7 +546,7 @@ class MainActivity : Activity() {
 
     private fun onModuleOpened(m: Module) {
         refreshDials(); refreshChips()
-        if (fmt != Fmt.JPEG && !cam.rawAvailable) Toast.makeText(this, getString(R.string.raw_unavailable), Toast.LENGTH_SHORT).show()
+        if (!videoMode && fmt != Fmt.JPEG && !cam.rawAvailable) Toast.makeText(this, getString(R.string.raw_unavailable), Toast.LENGTH_SHORT).show()
         cam.setPreviewExposure(shot)
     }
 
@@ -691,6 +763,7 @@ class MainActivity : Activity() {
             } else ""
             readout.text = t + q + (v?.let { "   ${Fmt3.shutter(it.t)}  ISO ${Fmt3.iso(it.iso)}" } ?: "") + (if (ev != 0.0) "   EV${Fmt3.ev(ev)}" else "")
             readout.setTextColor(if (cam.recording) 0xFFFF5050.toInt() else Color.WHITE)
+            sideReadout.text = readout.text; sideReadout.setTextColor(readout.currentTextColor)
             return
         }
         val sb = StringBuilder()
@@ -701,7 +774,9 @@ class MainActivity : Activity() {
         val busy = cam.busy
         if (busy > 0) sb.append("   ●$busy")
         readout.text = sb
+        sideReadout.text = sb
         readout.setTextColor(if (abs(offStops) >= 0.3) 0xFFFF7070.toInt() else Color.WHITE)
+        sideReadout.setTextColor(readout.currentTextColor)
     }
 
     // ------------------------------------------------------------------ shooting

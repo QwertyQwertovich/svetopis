@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Drag the corners or move the frame. The original file is kept; the edit is saved as a new JPG.</string>
     <string name="ed_saving">Saving…</string>
     <string name="ed_saved">Edited copy saved</string>
+    <string name="map_btn">Map</string>
+    <string name="map_title">Photo map</string>
+    <string name="map_scanning">Reading locations: %1$d / %2$d</string>
+    <string name="map_count">Shots with location: %1$d</string>
+    <string name="map_none">No shots with location yet. Turn on “Save location” in Settings.</string>
+    <string name="map_other_app">Open in another app</string>
+    <string name="compass">N,NE,E,SE,S,SW,W,NW</string>
+    <string name="heading_fmt">Direction %1$d° (%2$s)</string>
+    <string name="ed_straighten">Straighten (or turn with two fingers)</string>
+    <string name="lp_hint">Buttons with a corner mark ◢ do more on a long press</string>
+    <string name="g_select_hint">Long-press a photo to select several</string>
 </resources>

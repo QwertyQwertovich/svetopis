@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Тягни за кути або рухай рамку. Вихідний файл лишається, правка зберігається окремим JPG.</string>
     <string name="ed_saving">Зберігаю…</string>
     <string name="ed_saved">Копію з правками збережено</string>
+    <string name="map_btn">Мапа</string>
+    <string name="map_title">Фото на мапі</string>
+    <string name="map_scanning">Читаю геомітки: %1$d / %2$d</string>
+    <string name="map_count">Знімків із геоміткою: %1$d</string>
+    <string name="map_none">Поки немає знімків із геоміткою. Увімкни «Зберігати геопозицію» в налаштуваннях.</string>
+    <string name="map_other_app">Відкрити в іншому застосунку</string>
+    <string name="compass">Пн,ПнСх,Сх,ПдСх,Пд,ПдЗх,Зх,ПнЗх</string>
+    <string name="heading_fmt">Напрямок %1$d° (%2$s)</string>
+    <string name="ed_straighten">Нахил (або поверни двома пальцями)</string>
+    <string name="lp_hint">Кнопки з кутиком ◢ роблять більше при довгому натисканні</string>
+    <string name="g_select_hint">Довге натискання на фото — вибір кількох</string>
 </resources>

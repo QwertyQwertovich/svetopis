@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Ecken ziehen oder Rahmen verschieben. Die Originaldatei bleibt, die Bearbeitung wird als neues JPG gespeichert.</string>
     <string name="ed_saving">Wird gespeichert…</string>
     <string name="ed_saved">Bearbeitete Kopie gespeichert</string>
+    <string name="map_btn">Karte</string>
+    <string name="map_title">Fotokarte</string>
+    <string name="map_scanning">Standorte werden gelesen: %1$d / %2$d</string>
+    <string name="map_count">Aufnahmen mit Standort: %1$d</string>
+    <string name="map_none">Noch keine Aufnahmen mit Standort. Aktiviere „Standort speichern“ in den Einstellungen.</string>
+    <string name="map_other_app">In anderer App öffnen</string>
+    <string name="compass">N,NO,O,SO,S,SW,W,NW</string>
+    <string name="heading_fmt">Richtung %1$d° (%2$s)</string>
+    <string name="ed_straighten">Ausrichten (oder mit zwei Fingern drehen)</string>
+    <string name="lp_hint">Tasten mit Eckmarke ◢ können mehr bei langem Drücken</string>
+    <string name="g_select_hint">Lange auf ein Foto drücken, um mehrere auszuwählen</string>
 </resources>

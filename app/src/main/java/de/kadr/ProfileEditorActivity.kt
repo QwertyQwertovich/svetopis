@@ -36,10 +36,13 @@ class ProfileEditorActivity : Activity() {
         scroll.addView(col)
 
         val name = EditText(this).apply {
-            setText(p.name); setTextColor(Color.WHITE); textSize = 22f; inputType = InputType.TYPE_CLASS_TEXT
+            setText(p.displayName(this@ProfileEditorActivity)); setTextColor(Color.WHITE); textSize = 22f; inputType = InputType.TYPE_CLASS_TEXT
             setSingleLine(); hint = getString(R.string.name_hint)
             addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { p.name = s.toString().ifBlank { getString(R.string.profile_default) } }
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val t = s.toString().ifBlank { getString(R.string.profile_default) }
+                    if (t != p.displayName(this@ProfileEditorActivity)) { p.name = t; p.preset = null }
+                }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
@@ -110,7 +113,7 @@ class ProfileEditorActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dpi(6f) })
             actions.addView(chip(getString(R.string.delete)) {
                 if (list.size <= 1) return@chip
-                AlertDialog.Builder(this).setMessage(getString(R.string.delete_profile_q, p.name))
+                AlertDialog.Builder(this).setMessage(getString(R.string.delete_profile_q, p.displayName(this)))
                     .setPositiveButton(getString(R.string.delete)) { _, _ ->
                         list.removeAt(index); store.save(list); store.selected = 0; finish()
                     }.setNegativeButton(getString(R.string.no), null).show()

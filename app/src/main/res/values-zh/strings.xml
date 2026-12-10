@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">拖动角落或移动裁剪框。原文件保留，编辑结果另存为新的 JPG。</string>
     <string name="ed_saving">正在保存…</string>
     <string name="ed_saved">已保存编辑后的副本</string>
+    <string name="map_btn">地图</string>
+    <string name="map_title">照片地图</string>
+    <string name="map_scanning">正在读取位置：%1$d / %2$d</string>
+    <string name="map_count">有位置的照片：%1$d</string>
+    <string name="map_none">还没有带位置的照片。请在设置中开启“保存位置”。</string>
+    <string name="map_other_app">在其他应用中打开</string>
+    <string name="compass">北,东北,东,东南,南,西南,西,西北</string>
+    <string name="heading_fmt">方向 %1$d°（%2$s）</string>
+    <string name="ed_straighten">拉直（或双指旋转）</string>
+    <string name="lp_hint">带角标 ◢ 的按钮长按有更多功能</string>
+    <string name="g_select_hint">长按照片可多选</string>
 </resources>

@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Trascina gli angoli o sposta la cornice. Il file originale resta; la modifica viene salvata come nuovo JPG.</string>
     <string name="ed_saving">Salvataggio…</string>
     <string name="ed_saved">Copia modificata salvata</string>
+    <string name="map_btn">Mappa</string>
+    <string name="map_title">Mappa delle foto</string>
+    <string name="map_scanning">Lettura posizioni: %1$d / %2$d</string>
+    <string name="map_count">Scatti con posizione: %1$d</string>
+    <string name="map_none">Ancora nessuno scatto con posizione. Attiva «Salva posizione» nelle impostazioni.</string>
+    <string name="map_other_app">Apri in un\'altra app</string>
+    <string name="compass">N,NE,E,SE,S,SO,O,NO</string>
+    <string name="heading_fmt">Direzione %1$d° (%2$s)</string>
+    <string name="ed_straighten">Raddrizza (o ruota con due dita)</string>
+    <string name="lp_hint">I pulsanti con l\'angolo ◢ fanno di più con una pressione lunga</string>
+    <string name="g_select_hint">Tieni premuta una foto per selezionarne più di una</string>
 </resources>

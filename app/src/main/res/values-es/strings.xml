@@ -202,4 +202,15 @@
     <string name="ed_crop_hint">Arrastra las esquinas o mueve el marco. El archivo original se conserva; la edición se guarda como un JPG nuevo.</string>
     <string name="ed_saving">Guardando…</string>
     <string name="ed_saved">Copia editada guardada</string>
+    <string name="map_btn">Mapa</string>
+    <string name="map_title">Mapa de fotos</string>
+    <string name="map_scanning">Leyendo ubicaciones: %1$d / %2$d</string>
+    <string name="map_count">Fotos con ubicación: %1$d</string>
+    <string name="map_none">Aún no hay fotos con ubicación. Activa «Guardar ubicación» en Ajustes.</string>
+    <string name="map_other_app">Abrir en otra app</string>
+    <string name="compass">N,NE,E,SE,S,SO,O,NO</string>
+    <string name="heading_fmt">Dirección %1$d° (%2$s)</string>
+    <string name="ed_straighten">Enderezar (o gira con dos dedos)</string>
+    <string name="lp_hint">Los botones con una esquina ◢ hacen más con una pulsación larga</string>
+    <string name="g_select_hint">Mantén pulsada una foto para seleccionar varias</string>
 </resources>
