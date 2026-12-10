@@ -181,13 +181,17 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
             val rm = refMax[qy * qw + qx].toInt() and 0xFFFF
             if (rm < near) return@forEachSample                  // not needed here
             var lum = 0f
+            var clipped = false
             for (c in 0..3) {
                 val raw = frame[(2 * Y + (c shr 1)) * w + 2 * X + (c and 1)].toInt() and 0xFFFF
-                ch[c] = if (raw >= white - 2) range * headroom else (raw - black[c]) * gain; lum += ch[c]
+                if (raw >= white - 2) clipped = true
+                ch[c] = (raw - black[c]) * gain; lum += ch[c]
             }
+            // one channel at white means the cell's colour is unknown: the whole cell goes to the top, uncoloured
+            if (clipped) { for (c in 0..3) ch[c] = range * headroom; lum = 4 * range * headroom }
             var wt = 1f
             // the reference clips here, so the true value is at least near white: a darker short cell is misplaced
-            if (rm >= clip && lum < 4f * 0.85f * range) return@forEachSample
+            if (rm >= clip && lum < 4f * 0.6f * range) return@forEachSample
             if (rm < clip) {                                    // reference still valid there: weigh down what moved
                 val a = q0[qy * qw + qx] - bSum
                 val xn = (max(a, 0f) / 4f / range).toDouble()
@@ -304,11 +308,8 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
             var v = acc[i] / cnt[q]
             val rm = (refMax[q].toInt() and 0xFFFF) - b0
             val cs = cntS[q]
-            if (headroom > 1f && (cs < 0.05f || s == null) && rm >= 0.95f * range) {
-                // clipped and nothing shorter to take it from: keep it at the top, not at the old white mid-scale
-                v = range * headroom
-            } else if (s != null) {
-                if (cs >= 0.05f) {
+            if (s != null) {
+                if (cs >= 0.5f) {
                     // 0 below 70 % of white in the reference, 1 from 95 % on
                     val t = ((rm - 0.7f * range) / (0.25f * range)).coerceIn(0f, 1f)
                     val wS = t * t * (3 - 2 * t)

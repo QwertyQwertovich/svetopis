@@ -1088,13 +1088,20 @@ class MainActivity : Activity() {
 
     private data class StackPlan(val frame: Shot, val n: Int, val extra: Double, val nShort: Int = 0, val gain: Float = 1f)
 
-    /** HDR: when the scene clips, add shorter frames for the highlights, more stops the more it clips */
+    /**
+     * HDR the way HDR+ does it: when the shot would clip, every frame is exposed that many stops darker so the
+     * highlights stay below white, more frames make up for the darker shadows, and BaselineExposure brings the
+     * brightness back. No mixing of different exposures, so nothing to misplace around bright light.
+     */
     private fun StackPlan.withHdr(): StackPlan {
         if (!prefs.getBoolean("stackHdr", true) || hdrStops == 0) return this
-        // the plan's own frames may be darker or brighter than the shot the meter assumed
-        val stops = hdrStops
-        val ns = min(max(2, n / 4), 16).coerceAtLeast(0)
-        return if (ns == 0) this else copy(nShort = ns, gain = (1 shl stops).toFloat())
+        val m = cam.module
+        val k = (1 shl hdrStops).toDouble()
+        var t = frame.t / k; var iso = frame.iso
+        if (t < m.tMin) { iso = max(m.isoMin, iso * t / m.tMin); t = m.tMin }
+        val gotK = frame.t * frame.iso / (t * iso)
+        val more = min(STACK_MAX, max(n, min((n * k).toInt(), prefs.getInt("stackAutoMax", 24) * 2)))
+        return copy(frame = Shot(t, iso), n = if (prefs.getInt("stackN", 0) > 0) n else more, extra = extra + log2(gotK))
     }
 
     /** frames for a handheld stack, or null when the shutter is short enough for one frame */
