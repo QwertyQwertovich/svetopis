@@ -701,7 +701,7 @@ class CameraController(private val ctx: Context) {
                 for (h in pendingNormals + pendingShorts) runCatching { h.img.close() }
                 pendingNormals.clear(); pendingShorts.clear()
                 stacker = null; stackRef = null; stackGot = 0; stackFailed = 0; stackTag = base; stackThumb = null
-                normalsTotal = n; keptNormals = 0; seenNormals = 0; refShake = null; refSharp = 0f
+                normalsTotal = n; keptNormals = 0; seenNormals = 0; refShake = null; refSharp = 0f; refMid = 0L
             }
             stackChars = module.chars
             seriesCount.set(0); stackTotal = total
@@ -745,11 +745,11 @@ class CameraController(private val ctx: Context) {
             val t1 = t0 + (res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L) + (res.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L)
             val shake = runCatching { shakeOf?.invoke(t0, t1) }.getOrNull()
             if (stackThumb == null) stackThumb = p.thumb
-            val h = Held(img, res, sharp, shake, p.tag.stackGain)
+            val h = Held(img, res, sharp, shake, p.tag.stackGain, (t0 + t1) / 2)
             try {
                 if (h.gain > 1f) {
                     val st = stacker
-                    if (st == null) pendingShorts += h else { runCatching { st.addShort(img, h.gain) }; close(h) }
+                    if (st == null) pendingShorts += h else { runCatching { st.addShort(img, h.gain, rollTo(h)) }; close(h) }
                 } else {
                     seenNormals++
                     if (stacker == null) {
@@ -764,9 +764,13 @@ class CameraController(private val ctx: Context) {
         }
     }
 
-    private class Held(val img: Image, val res: TotalCaptureResult, val sharp: Float, val shake: Double?, val gain: Float)
+    private class Held(val img: Image, val res: TotalCaptureResult, val sharp: Float, val shake: Double?, val gain: Float, val mid: Long)
     /** radians the phone turned between two sensor timestamps, or null without gyro data */
     var shakeOf: ((Long, Long) -> Double?)? = null
+    /** signed turn about the lens axis between two sensor timestamps (radians), or null */
+    var rollOf: ((Long, Long) -> Double?)? = null
+    private var refMid = 0L
+    private fun rollTo(h: Held): Double = if (refMid == 0L) 0.0 else runCatching { rollOf?.invoke(refMid, h.mid) }.getOrNull() ?: 0.0
     /** (normal frames kept, normal frames, short frames used) of the last stack */
     @Volatile var lastStackInfo = Triple(0, 0, 0)
     private val pendingNormals = ArrayList<Held>()
@@ -785,11 +789,11 @@ class CameraController(private val ctx: Context) {
         val hdr = stackTag?.stackHdr ?: 1f
         val st = Stacker(stackChars ?: module.chars, ref.res, ref.img.width, ref.img.height, hdr)
         stacker = st; stackRef = ref.res; stackRefSize = Size(ref.img.width, ref.img.height)
-        refShake = ref.shake; refSharp = ref.sharp
+        refShake = ref.shake; refSharp = ref.sharp; refMid = ref.mid
         st.add(ref.img); keptNormals = 1; close(ref)
         for (h in pendingNormals) if (h !== ref) considerNormal(h)
         pendingNormals.clear()
-        for (h in pendingShorts) { runCatching { st.addShort(h.img, h.gain) }; close(h) }
+        for (h in pendingShorts) { runCatching { st.addShort(h.img, h.gain, rollTo(h)) }; close(h) }
         pendingShorts.clear()
     }
 
@@ -797,14 +801,14 @@ class CameraController(private val ctx: Context) {
         val st = stacker ?: return close(h)
         val rs = refShake
         val keep = if (rs != null && h.shake != null) h.shake <= max(rs * 1.8, 0.0006) else h.sharp >= refSharp * keepSharp
-        if (keep) { runCatching { st.add(h.img) }; keptNormals++ }
+        if (keep) { runCatching { st.add(h.img, rollTo(h)) }; keptNormals++ }
         close(h)
     }
 
     private fun mergeHeld() {
         if (stacker == null) chooseRef()
         val st = stacker ?: return
-        for (h in pendingShorts) { runCatching { st.addShort(h.img, h.gain) }; close(h) }
+        for (h in pendingShorts) { runCatching { st.addShort(h.img, h.gain, rollTo(h)) }; close(h) }
         pendingShorts.clear()
         lastStackInfo = Triple(keptNormals, seenNormals, st.usedShort)
     }

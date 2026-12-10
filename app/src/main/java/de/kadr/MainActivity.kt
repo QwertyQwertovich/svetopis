@@ -127,6 +127,7 @@ class MainActivity : Activity() {
         cam.thumbProvider = { if (texture.isAvailable) texture.getBitmap(192, 256) else null }
         cam.onSaved = { uri, raw, bytes -> onSaved(uri, raw, bytes) }
         cam.shakeOf = { a, b -> shakeBetween(a, b) }
+        cam.rollOf = { a, b -> rollBetween(a, b) }
         cam.onStacked = { used, n -> loadLastThumb(); Toast.makeText(this, getString(R.string.stack_done, used, n), Toast.LENGTH_SHORT).show(); updateReadout() }
         cam.onVideoSaved = { Toast.makeText(this, getString(R.string.video_saved), Toast.LENGTH_SHORT).show(); loadLastThumb() }
         val need = ArrayList<String>()
@@ -843,11 +844,11 @@ class MainActivity : Activity() {
     private var hdrStops = 0
 
     // gyro ring buffer: angular speed by sensor timestamp (same clock as camera frames)
-    private val gyT = LongArray(1024); private val gyW = FloatArray(1024); private var gyN = 0
+    private val gyT = LongArray(1024); private val gyW = FloatArray(1024); private val gyZ = FloatArray(1024); private var gyN = 0
     private val gyro = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
             val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
-            synchronized(gyT) { val i = gyN % gyT.size; gyT[i] = e.timestamp; gyW[i] = sqrt(x * x + y * y + z * z); gyN++ }
+            synchronized(gyT) { val i = gyN % gyT.size; gyT[i] = e.timestamp; gyW[i] = sqrt(x * x + y * y + z * z); gyZ[i] = z; gyN++ }
         }
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
@@ -863,6 +864,21 @@ class MainActivity : Activity() {
             s2 += gyW[i].toDouble() * gyW[i]; n++
         }
         if (n < 10) null else sqrt(s2 / n)
+    }
+
+    /** signed turn about the phone's Z axis (= the lens axis) from t0 to t1, radians; null without samples */
+    private fun rollBetween(t0: Long, t1: Long): Double? = synchronized(gyT) {
+        if (t1 == t0) return 0.0
+        val a = min(t0, t1); val b = max(t0, t1)
+        var sum = 0.0; var n = 0; var prevT = 0L
+        val count = min(gyN, gyT.size)
+        for (k in count - 1 downTo 0) {                       // oldest to newest
+            val i = (gyN - 1 - k + gyT.size * 2) % gyT.size
+            val t = gyT[i]
+            if (t >= a && t <= b && prevT != 0L) { sum += gyZ[i] * (t - prevT) / 1e9; n++ }
+            prevT = t
+        }
+        if (n < 2) null else if (t1 >= t0) sum else -sum
     }
 
     /** radians turned between two timestamps; null when the gyro has no samples there */

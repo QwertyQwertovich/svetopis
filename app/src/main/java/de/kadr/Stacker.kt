@@ -112,7 +112,7 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         return dx to dy
     }
 
-    fun add(img: Image) {
+    fun add(img: Image, roll: Double = 0.0) {
         read(img)
         frames++
         val pyr = pyramid()
@@ -131,7 +131,7 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
             cnt.fill(1f); used = 1
             return
         }
-        val (fx, fy) = flowFor(ref, pyr)
+        val (fx, fy) = flowFor(ref, pyr, roll)
         val q0 = ref[0]
         val bSum = black.sum()
         var taken = 0L
@@ -161,14 +161,14 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
      * HDR: a frame exposed [gain] times shorter. It only fills the bright parts, where the normal frames
      * (and the reference) clip or come close; scaled back up by [gain] it lands above the old white.
      */
-    fun addShort(img: Image, gain: Float) {
+    fun addShort(img: Image, gain: Float, roll: Double = 0.0) {
         val ref = refPyr ?: return
         val accS = accS ?: FloatArray(w * h).also { accS = it }
         read(img)
         val pyr = pyramid()
         // compare like with like: brighten the short frame's luma for the search
         for (l in pyr) for (k in l.indices) l[k] = min((l[k] * gain).toInt(), 4 * white.toInt())
-        val (fx, fy) = flowFor(ref, pyr)
+        val (fx, fy) = flowFor(ref, pyr, roll)
         val q0 = ref[0]
         val bSum = black.sum()
         val near = black.average().toFloat() + 0.5f * range
@@ -201,38 +201,58 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         if (taken > 0) usedShort++
     }
 
-    /** global then per-tile sub-cell shift grid that maps the reference onto [pyr] */
-    private fun flowFor(ref: Array<IntArray>, pyr: Array<IntArray>): Pair<FloatArray, FloatArray> {
+    /** sign of the gyro roll in sensor coordinates: 0 unknown yet, else +1 / -1 (found on the first clear turn) */
+    private var rollSign = 0
+
+    /**
+     * Global then per-tile sub-cell shift grid that maps the reference onto [pyr]. [roll] (radians, from the gyro)
+     * seeds each tile with the shift a turn about the lens axis would cause there, so corners stay in reach.
+     */
+    private fun flowFor(ref: Array<IntArray>, pyr: Array<IntArray>, roll: Double = 0.0): Pair<FloatArray, FloatArray> {
         val (gdx, gdy) = align(ref, pyr)
+        if (abs(roll) < 2e-4) return tiles(ref, pyr, gdx, gdy, 0.0).let { it.first to it.second }
+        if (rollSign != 0) return tiles(ref, pyr, gdx, gdy, roll * rollSign).let { it.first to it.second }
+        val a = tiles(ref, pyr, gdx, gdy, roll); val b = tiles(ref, pyr, gdx, gdy, -roll)
+        if (abs(roll) > 8e-4) rollSign = if (a.third <= b.third) 1 else -1
+        return if (a.third <= b.third) a.first to a.second else b.first to b.second
+    }
+
+    private fun tiles(ref: Array<IntArray>, pyr: Array<IntArray>, gdx: Int, gdy: Int, theta: Double): Triple<FloatArray, FloatArray, Long> {
         val q0 = ref[0]; val q1 = pyr[0]
-        // local refinement: a grid of tiles, each with its own sub-cell shift (rotation, perspective, wobble)
         val fx = FloatArray(TX * TY); val fy = FloatArray(TX * TY)
         val tw = 96; val r = 3
+        var total = 0L
+        val ccx = qw / 2f; val ccy = qh / 2f
         for (ty in 0 until TY) for (tx in 0 until TX) {
             val cx = ((tx + 0.5f) * qw / TX).toInt(); val cy = ((ty + 0.5f) * qh / TY).toInt()
-            val x0 = (cx - tw / 2).coerceIn(r + abs(gdx) + 1, qw - tw - r - abs(gdx) - 1)
-            val y0 = (cy - tw / 2).coerceIn(r + abs(gdy) + 1, qh - tw - r - abs(gdy) - 1)
+            // where a turn by theta about the centre moves this tile
+            val rx = cx - ccx; val ry = cy - ccy
+            val ox = gdx + ((rx * kotlin.math.cos(theta) - ry * kotlin.math.sin(theta)) - rx).roundToInt()
+            val oy = gdy + ((rx * kotlin.math.sin(theta) + ry * kotlin.math.cos(theta)) - ry).roundToInt()
+            val x0 = (cx - tw / 2).coerceIn(r + abs(ox) + 1, max(r + abs(ox) + 1, qw - tw - r - abs(ox) - 1))
+            val y0 = (cy - tw / 2).coerceIn(r + abs(oy) + 1, max(r + abs(oy) + 1, qh - tw - r - abs(oy) - 1))
             val sads = Array(2 * r + 1) { LongArray(2 * r + 1) }
             var best = Long.MAX_VALUE; var bx = 0; var by = 0
-            for (oy in -r..r) for (ox in -r..r) {
+            for (dy in -r..r) for (dx in -r..r) {
                 var sum = 0L
                 var y = 0
                 while (y < tw) {
-                    val ra = (y0 + y) * qw + x0; val rb = (y0 + y + gdy + oy) * qw + x0 + gdx + ox
+                    val ra = (y0 + y) * qw + x0; val rb = (y0 + y + oy + dy) * qw + x0 + ox + dx
                     var x = 0
                     while (x < tw) { sum += abs(q0[ra + x] - q1[rb + x]); x += 2 }
                     y += 2
                 }
-                sads[oy + r][ox + r] = sum
-                if (sum < best) { best = sum; bx = ox; by = oy }
+                sads[dy + r][dx + r] = sum
+                if (sum < best) { best = sum; bx = dx; by = dy }
             }
+            total += best
             fun para(m: Long, p: Long, n: Long): Float { val d = (m - 2 * p + n).toFloat(); return if (d <= 0f) 0f else (0.5f * (m - n) / d).coerceIn(-0.5f, 0.5f) }
             val sx = if (bx > -r && bx < r) para(sads[by + r][bx + r - 1], sads[by + r][bx + r], sads[by + r][bx + r + 1]) else 0f
             val sy = if (by > -r && by < r) para(sads[by + r - 1][bx + r], sads[by + r][bx + r], sads[by + r + 1][bx + r]) else 0f
-            fx[ty * TX + tx] = gdx + bx + sx; fy[ty * TX + tx] = gdy + by + sy
+            fx[ty * TX + tx] = ox + bx + sx; fy[ty * TX + tx] = oy + by + sy
         }
         median3(fx); median3(fy)
-        return fx to fy
+        return Triple(fx, fy, total)
     }
 
     /** every output cell with the nearest source cell (X, Y) of the current frame under the shift grid */
