@@ -78,16 +78,16 @@ object Updater {
                 if (act.isFinishing) return@post
                 val cur = currentVersion(act)
                 when {
-                    r == null -> if (!quiet) Toast.makeText(act, "Не удалось проверить обновления", Toast.LENGTH_SHORT).show()
-                    !newer(r.version, cur) -> if (!quiet) Toast.makeText(act, "Установлена последняя версия ($cur)", Toast.LENGTH_SHORT).show()
+                    r == null -> if (!quiet) Toast.makeText(act, act.getString(R.string.upd_fail), Toast.LENGTH_SHORT).show()
+                    !newer(r.version, cur) -> if (!quiet) Toast.makeText(act, act.getString(R.string.upd_latest, cur), Toast.LENGTH_SHORT).show()
                     quiet && sp.getString("skip", "") == r.version -> {}
                     else -> AlertDialog.Builder(act)
-                        .setTitle("Доступна версия ${r.version}")
-                        .setMessage("Сейчас установлена $cur." + (if (r.notes.isNotBlank()) "\n\n${r.notes.take(1200)}" else "") +
-                            (if (r.size > 0) "\n\nРазмер: %.1f МБ".format(r.size / 1048576.0) else ""))
-                        .setPositiveButton("Обновить") { _, _ -> download(act, r) }
-                        .setNeutralButton("Пропустить") { _, _ -> sp.edit().putString("skip", r.version).apply() }
-                        .setNegativeButton("Позже", null)
+                        .setTitle(act.getString(R.string.upd_available, r.version))
+                        .setMessage(act.getString(R.string.upd_current, cur) + (if (r.notes.isNotBlank()) "\n\n${r.notes.take(1200)}" else "") +
+                            (if (r.size > 0) act.getString(R.string.upd_size, r.size / 1048576.0) else ""))
+                        .setPositiveButton(act.getString(R.string.upd_update)) { _, _ -> download(act, r) }
+                        .setNeutralButton(act.getString(R.string.upd_skip)) { _, _ -> sp.edit().putString("skip", r.version).apply() }
+                        .setNegativeButton(act.getString(R.string.upd_later), null)
                         .show()
                 }
             }
@@ -96,7 +96,7 @@ object Updater {
 
     private fun download(act: Activity, r: Release) {
         val bar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; setPadding(48, 24, 48, 24) }
-        val dlg = AlertDialog.Builder(act).setTitle("Загрузка ${r.version}…").setView(bar).setCancelable(false).show()
+        val dlg = AlertDialog.Builder(act).setTitle(act.getString(R.string.upd_downloading, r.version)).setView(bar).setCancelable(false).show()
         Thread {
             try {
                 val installer = act.packageManager.packageInstaller
@@ -127,7 +127,7 @@ object Updater {
                 }
                 main.post { dlg.dismiss() }
             } catch (e: Exception) {
-                main.post { dlg.dismiss(); Toast.makeText(act, "Ошибка обновления: ${e.message}", Toast.LENGTH_LONG).show() }
+                main.post { dlg.dismiss(); Toast.makeText(act, act.getString(R.string.upd_error, e.message ?: ""), Toast.LENGTH_LONG).show() }
             }
         }.start()
     }
@@ -144,8 +144,8 @@ class InstallReceiver : BroadcastReceiver() {
                 ctx.startActivity(confirm)
             }
             PackageInstaller.STATUS_SUCCESS -> {}
-            else -> Toast.makeText(ctx, "Обновление не установлено: " +
-                (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "ошибка"), Toast.LENGTH_LONG).show()
+            else -> Toast.makeText(ctx, ctx.getString(R.string.upd_not_installed,
+                intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ctx.getString(R.string.error)), Toast.LENGTH_LONG).show()
         }
     }
 }

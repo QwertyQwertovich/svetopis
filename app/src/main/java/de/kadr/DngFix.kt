@@ -43,4 +43,46 @@ object DngFix {
         }
         return fixed
     }
+
+    /**
+     * Adds or replaces ASCII tags in IFD0 (e.g. Artist 315, Copyright 33432). IFD0 is rewritten at the end
+     * of the file and the header points to it; all old data stays where it was, so offsets remain valid.
+     */
+    fun setAscii(d: ByteArray, tags: Map<Int, String>): ByteArray {
+        if (tags.isEmpty() || d.size < 16 || d[0] != 'I'.code.toByte()) return d
+        val b = ByteBuffer.wrap(d).order(ByteOrder.LITTLE_ENDIAN)
+        val ifd = b.getInt(4)
+        val n = b.getShort(ifd).toInt() and 0xFFFF
+        val next = b.getInt(ifd + 2 + 12 * n)
+        val entries = java.util.TreeMap<Int, ByteArray>()
+        for (i in 0 until n) {
+            val e = ifd + 2 + 12 * i
+            entries[b.getShort(e).toInt() and 0xFFFF] = d.copyOfRange(e, e + 12)
+        }
+        var newStart = d.size + (d.size and 1) // word aligned
+        val count = (entries.keys + tags.keys).toSet().size
+        var dataPos = newStart + 2 + 12 * count + 4
+        val extra = java.io.ByteArrayOutputStream()
+        for ((tag, text) in tags) {
+            val bytes = (text + "\u0000").toByteArray(Charsets.UTF_8)
+            val e = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            e.putShort(tag.toShort()); e.putShort(2); e.putInt(bytes.size)
+            if (bytes.size <= 4) { val v = bytes.copyOf(4); e.put(v) }
+            else {
+                e.putInt(dataPos + extra.size())
+                extra.write(bytes); if (bytes.size and 1 == 1) extra.write(0)
+            }
+            entries[tag] = e.array()
+        }
+        val out = ByteBuffer.allocate(newStart - d.size + 2 + 12 * entries.size + 4 + extra.size()).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(newStart - d.size) { out.put(0) }
+        out.putShort(entries.size.toShort())
+        for (v in entries.values) out.put(v)
+        out.putInt(next)
+        out.put(extra.toByteArray())
+        val res = d.copyOf(d.size + out.capacity())
+        System.arraycopy(out.array(), 0, res, d.size, out.capacity())
+        ByteBuffer.wrap(res).order(ByteOrder.LITTLE_ENDIAN).putInt(4, newStart)
+        return res
+    }
 }

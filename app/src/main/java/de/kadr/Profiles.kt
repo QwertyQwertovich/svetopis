@@ -12,11 +12,15 @@ import kotlin.math.roundToInt
 /** One point of the program line: exposure time in seconds and ISO. */
 data class PPoint(val t: Double, val iso: Double)
 
-enum class Metering(val label: String) { MATRIX("Матрица"), CENTER("Центр"), SPOT("Точка"), HIGHLIGHT("Без пересвета") }
+enum class Metering(val res: Int) {
+    MATRIX(R.string.m_matrix), CENTER(R.string.m_center), SPOT(R.string.m_spot), HIGHLIGHT(R.string.m_highlight);
+    fun label(c: Context) = c.getString(res)
+}
 
-enum class Wb(val label: String, val mode: Int) {
-    AUTO("АБ авто", 1), DAYLIGHT("Солнце", 5), CLOUDY("Облачно", 6), SHADE("Тень", 8),
-    TUNGSTEN("Лампа", 2), FLUORESCENT("Люмин.", 3)
+enum class Wb(val res: Int, val mode: Int) {
+    AUTO(R.string.wb_auto, 1), DAYLIGHT(R.string.wb_daylight, 5), CLOUDY(R.string.wb_cloudy, 6), SHADE(R.string.wb_shade, 8),
+    TUNGSTEN(R.string.wb_tungsten, 2), FLUORESCENT(R.string.wb_fluor, 3);
+    fun label(c: Context) = c.getString(res)
 }
 
 /** Output format. */
@@ -73,17 +77,17 @@ data class Profile(
 }
 
 object Presets {
-    fun all(): List<Profile> = listOf(
-        Profile("Универсал", mutableListOf(
+    fun all(c: Context): List<Profile> = listOf(
+        Profile(c.getString(R.string.p_universal), mutableListOf(
             PPoint(1 / 4000.0, 100.0), PPoint(1 / 250.0, 100.0), PPoint(1 / 125.0, 400.0),
             PPoint(1 / 60.0, 800.0), PPoint(1 / 30.0, 3200.0), PPoint(1 / 15.0, 6400.0))),
-        Profile("Движение", mutableListOf(
+        Profile(c.getString(R.string.p_motion), mutableListOf(
             PPoint(1 / 8000.0, 100.0), PPoint(1 / 1000.0, 100.0), PPoint(1 / 1000.0, 1600.0),
             PPoint(1 / 500.0, 3200.0), PPoint(1 / 250.0, 6400.0)), burst = 5),
-        Profile("Чистый ISO", mutableListOf(
+        Profile(c.getString(R.string.p_clean), mutableListOf(
             PPoint(1 / 4000.0, 100.0), PPoint(1 / 30.0, 100.0), PPoint(1 / 15.0, 200.0),
             PPoint(1 / 8.0, 800.0), PPoint(1 / 4.0, 1600.0)), noiseReduction = 0, format = Fmt.RAW),
-        Profile("Штатив / ночь", mutableListOf(
+        Profile(c.getString(R.string.p_tripod), mutableListOf(
             PPoint(1 / 1000.0, 100.0), PPoint(4.0, 100.0), PPoint(10.0, 200.0)),
             noiseReduction = 0, format = Fmt.RAW)
     )
@@ -190,15 +194,15 @@ object Fmt3 {
     }
 }
 
-class ProfileStore(ctx: Context) {
+class ProfileStore(private val ctx: Context) {
     private val sp = ctx.getSharedPreferences("profiles", Context.MODE_PRIVATE)
 
     fun load(): MutableList<Profile> {
-        val s = sp.getString("list", null) ?: return Presets.all().toMutableList()
+        val s = sp.getString("list", null) ?: return Presets.all(ctx).toMutableList()
         return runCatching {
             val a = JSONArray(s)
             MutableList(a.length()) { Profile.fromJson(a.getJSONObject(it)) }
-        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: Presets.all().toMutableList()
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: Presets.all(ctx).toMutableList()
     }
 
     fun save(list: List<Profile>) {

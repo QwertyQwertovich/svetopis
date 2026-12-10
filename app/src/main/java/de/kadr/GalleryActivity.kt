@@ -66,11 +66,20 @@ object DngRead {
 class ShotItem(val base: String, val date: Long) {
     var jpg: Uri? = null
     var dng: Uri? = null
+    var video: Uri? = null
     var jpgSize = 0L
     var dngSize = 0L
-    val main: Uri get() = jpg ?: dng!!
-    val all: List<Uri> get() = listOfNotNull(jpg, dng)
-    val badge: String get() = when { jpg != null && dng != null -> "RAW+JPG"; dng != null -> "RAW"; else -> "JPG" }
+    var videoSize = 0L
+    var duration = 0L
+    val isVideo get() = video != null
+    val isEdit get() = base.contains("_edit")
+    val main: Uri get() = jpg ?: dng ?: video!!
+    val all: List<Uri> get() = listOfNotNull(jpg, dng, video)
+    val badge: String get() = when {
+        video != null -> "▶ %d:%02d".format(duration / 60000, duration / 1000 % 60)
+        isEdit -> "✎ JPG"
+        jpg != null && dng != null -> "RAW+JPG"; dng != null -> "RAW"; else -> "JPG"
+    }
 }
 
 object ShotRepo {
@@ -91,6 +100,21 @@ object ShotRepo {
                 val taken = c.getLong(3).takeIf { it > 0 } ?: (c.getLong(2) * 1000)
                 val it = map.getOrPut(base) { ShotItem(base, taken) }
                 if (name.endsWith(".dng", true)) { it.dng = u; it.dngSize = c.getLong(4) } else { it.jpg = u; it.jpgSize = c.getLong(4) }
+            }
+        }
+        val vuri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        ctx.contentResolver.query(
+            vuri,
+            arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DATE_ADDED,
+                MediaStore.Video.Media.DATE_TAKEN, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DURATION),
+            "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?", arrayOf(AppSettings.FOLDER + "%"), null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(1) ?: continue
+                val taken = c.getLong(3).takeIf { it > 0 } ?: (c.getLong(2) * 1000)
+                val it = ShotItem(name.substringBeforeLast('.') + "#v", taken)
+                it.video = ContentUris.withAppendedId(vuri, c.getLong(0)); it.videoSize = c.getLong(4); it.duration = c.getLong(5)
+                map[it.base] = it
             }
         }
         return map.values.sortedByDescending { it.date }
@@ -120,6 +144,13 @@ class GalleryActivity : Activity() {
     private lateinit var bar: LinearLayout
     private lateinit var verSwitch: LinearLayout
     private lateinit var makeJpgBtn: Chip
+    private lateinit var editBtn: Chip
+    private lateinit var player: VideoView
+    private lateinit var normalTop: LinearLayout
+    private lateinit var selTop: LinearLayout
+    private lateinit var selTitle: TextView
+    private val selected = LinkedHashSet<Int>()
+    private val selecting get() = selected.isNotEmpty()
     private var cur = -1
     private var showRaw = false
     private var loadToken = 0
@@ -136,7 +167,19 @@ class GalleryActivity : Activity() {
         top.addView(Chip(this, "←").apply { textSize = 18f; setOnClickListener { finish() } })
         title = TextView(this).apply { setTextColor(Color.WHITE); textSize = 20f; setPadding(dpi(14f), 0, 0, 0) }
         top.addView(title)
+        normalTop = top
+        selTop = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(10f), dpi(8f), dpi(10f), dpi(8f)); visibility = View.GONE }
+        selTop.addView(Chip(this, "✕").apply { textSize = 16f; setOnClickListener { clearSelection() } })
+        selTitle = TextView(this).apply { setTextColor(Color.WHITE); textSize = 17f; setPadding(dpi(12f), 0, dpi(6f), 0) }
+        selTop.addView(selTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        fun sb(t: String, f: () -> Unit) = selTop.addView(Chip(this, t).apply { textSize = 13f; setOnClickListener { f() } },
+            LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(4f) })
+        sb(getString(R.string.g_all)) { selected.clear(); selected.addAll(items.indices); refreshSelection() }
+        sb(getString(R.string.send)) { batchShare() }
+        sb(getString(R.string.to_jpg)) { batchJpg() }
+        sb(getString(R.string.delete)) { batchDelete() }
         col.addView(top)
+        col.addView(selTop)
         list = ListView(this).apply { divider = null; dividerHeight = 0; selector = android.graphics.drawable.ColorDrawable(0) }
         col.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(col)
@@ -149,19 +192,25 @@ class GalleryActivity : Activity() {
     override fun onDestroy() { super.onDestroy(); io.shutdownNow() }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { if (viewer.visibility == View.VISIBLE) closeViewer() else super.onBackPressed() }
+    override fun onBackPressed() {
+        when {
+            viewer.visibility == View.VISIBLE -> closeViewer()
+            selecting -> clearSelection()
+            else -> super.onBackPressed()
+        }
+    }
 
     // ---------------- grid grouped by day ----------------
 
     private fun dayTitle(t: Long): String {
         val c = Calendar.getInstance().apply { timeInMillis = t }
         return when {
-            DateUtils.isToday(t) -> "Сегодня"
-            DateUtils.isToday(t + DateUtils.DAY_IN_MILLIS) -> "Вчера"
+            DateUtils.isToday(t) -> getString(R.string.today)
+            DateUtils.isToday(t + DateUtils.DAY_IN_MILLIS) -> getString(R.string.yesterday)
             else -> {
                 val now = Calendar.getInstance()
                 val pattern = if (c.get(Calendar.YEAR) == now.get(Calendar.YEAR)) "EEEE, d MMMM" else "d MMMM yyyy"
-                SimpleDateFormat(pattern, Locale("ru")).format(Date(t)).replaceFirstChar { it.uppercase() }
+                SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), pattern), Locale.getDefault()).format(Date(t)).replaceFirstChar { it.uppercase() }
             }
         }
     }
@@ -170,7 +219,7 @@ class GalleryActivity : Activity() {
 
     private fun reload() {
         items = ShotRepo.load(this)
-        title.text = "Снимки · ${items.size}"
+        title.text = getString(R.string.g_title, items.size)
         val r = ArrayList<Any>()
         var i = 0
         while (i < items.size) {
@@ -184,7 +233,7 @@ class GalleryActivity : Activity() {
         }
         rows = r
         list.adapter = Adapter()
-        if (items.isEmpty()) Toast.makeText(this, "Пока нет снимков", Toast.LENGTH_SHORT).show()
+        if (items.isEmpty()) Toast.makeText(this, getString(R.string.g_empty), Toast.LENGTH_SHORT).show()
     }
 
     private inner class Adapter : BaseAdapter() {
@@ -233,6 +282,11 @@ class GalleryActivity : Activity() {
             background = GradientDrawable().apply { cornerRadius = dp(6f); setColor(0xDDFFC94A.toInt()) }
             setPadding(dpi(5f), dpi(1f), dpi(5f), dpi(1f))
         }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply { setMargins(dpi(4f), 0, 0, dpi(4f)) })
+        addView(TextView(context).apply {
+            text = "✓"; setTextColor(Color.BLACK); textSize = 16f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFFFC94A.toInt()); setStroke(dpi(2f), Color.WHITE) }
+            visibility = View.GONE
+        }, FrameLayout.LayoutParams(dpi(28f), dpi(28f), Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(6f), dpi(6f), 0) })
     }
 
     private fun bindTile(cell: FrameLayout, i: Int) {
@@ -241,7 +295,12 @@ class GalleryActivity : Activity() {
         val it = items[i]
         badge.text = it.badge
         img.tag = it.base
-        cell.setOnClickListener { open(i) }
+        val check = cell.getChildAt(2)
+        val sel = i in selected
+        check.visibility = if (sel) View.VISIBLE else View.GONE
+        img.alpha = if (sel) 0.6f else 1f
+        cell.setOnClickListener { if (selecting) toggle(i) else open(i) }
+        cell.setOnLongClickListener { toggle(i); cell.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); true }
         val c = cache.get(it.base)
         if (c != null) img.setImageBitmap(c) else {
             img.setImageDrawable(null)
@@ -259,6 +318,8 @@ class GalleryActivity : Activity() {
         viewer = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); visibility = View.GONE; isClickable = true }
         big = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         viewer.addView(big, FrameLayout.LayoutParams(-1, -1))
+        player = VideoView(this).apply { visibility = View.GONE }
+        viewer.addView(player, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
 
         val topBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -294,10 +355,11 @@ class GalleryActivity : Activity() {
         }.also {
             bar.addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dpi(3f); rightMargin = dpi(3f) })
         }
-        btn("Отправить") { shareMenu() }
-        makeJpgBtn = btn("В JPG") { makeJpg() }
-        btn("Открыть") { openExternal() }
-        btn("Удалить") { delete() }
+        btn(getString(R.string.send)) { shareMenu() }
+        makeJpgBtn = btn(getString(R.string.to_jpg)) { makeJpg() }
+        editBtn = btn(getString(R.string.edit)) { edit() }
+        btn(getString(R.string.open)) { openExternal() }
+        btn(getString(R.string.delete)) { delete() }
         bottom.addView(bar)
         viewer.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -318,14 +380,17 @@ class GalleryActivity : Activity() {
     }
 
     private fun open(pos: Int) { viewer.visibility = View.VISIBLE; show(pos) }
-    private fun closeViewer() { viewer.visibility = View.GONE; big.setImageDrawable(null) }
+    private fun closeViewer() { viewer.visibility = View.GONE; big.setImageDrawable(null); player.stopPlayback(); player.visibility = View.GONE }
 
-    private fun mb(b: Long) = if (b >= 1048576) "%.1f МБ".format(b / 1048576.0) else "${b / 1024} КБ"
+    private fun mb(b: Long) = if (b >= 1048576) getString(R.string.mb, b / 1048576.0) else getString(R.string.kb, (b / 1024).toInt())
 
     private fun show(pos: Int) {
         if (pos !in items.indices) return
         cur = pos
         val it = items[pos]
+        if (it.isVideo) { showVideo(it, pos); return }
+        player.stopPlayback(); player.visibility = View.GONE; big.visibility = View.VISIBLE
+        editBtn.visibility = View.VISIBLE
         val both = it.jpg != null && it.dng != null
         verSwitch.visibility = if (both) View.VISIBLE else View.GONE
         val raw = if (both) showRaw else it.jpg == null
@@ -355,7 +420,7 @@ class GalleryActivity : Activity() {
                 val key = "%.4f,%.4f".format(Locale.US, ll[0], ll[1])
                 val place = places[key] ?: runCatching {
                     @Suppress("DEPRECATION")
-                    Geocoder(this, Locale("ru")).getFromLocation(ll[0], ll[1], 1)?.firstOrNull()?.let { a ->
+                    Geocoder(this, Locale.getDefault()).getFromLocation(ll[0], ll[1], 1)?.firstOrNull()?.let { a ->
                         listOfNotNull(
                             listOfNotNull(a.thoroughfare, a.subThoroughfare).joinToString(" ").ifBlank { null },
                             a.locality ?: a.subAdminArea, a.countryName
@@ -367,15 +432,7 @@ class GalleryActivity : Activity() {
         }
     }
 
-    /** DNGs carry only the real focal length; map this phone's lenses to 35 mm equivalents */
-    private fun eqFocal(f: Double): Int = when {
-        f <= 0 -> 0
-        abs(f - 1.83) < 0.2 -> 18
-        abs(f - 8.29) < 0.3 -> 35
-        abs(f - 7.48) < 0.3 -> 85
-        abs(f - 3.54) < 0.2 -> 24
-        else -> (f * 4.2).roundToInt()
-    }
+    private fun eqFocal(f: Double) = PhotoIO.eqFocal(f)
 
     private fun cell(value: String, label: String) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
@@ -404,20 +461,20 @@ class GalleryActivity : Activity() {
         val f35 = (e?.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 0) ?: 0).takeIf { x -> x > 0 }
             ?: eqFocal(focal)
         val cells = listOf(
-            (if (t > 0) Fmt3.shutter(t) else "—") to "ВЫДЕРЖКА",
-            (if (f > 0) "ƒ/%.1f".format(f) else "—") to "ДИАФРАГМА",
+            (if (t > 0) Fmt3.shutter(t) else "—") to getString(R.string.lbl_shutter),
+            (if (f > 0) "ƒ/%.1f".format(f) else "—") to getString(R.string.lbl_aperture),
             (if (iso > 0) "$iso" else "—") to "ISO",
-            (if (f35 > 0) "$f35" else "—") to "ММ (ЭКВ.)"
+            (if (f35 > 0) "$f35" else "—") to getString(R.string.lbl_focal)
         )
         for ((v, l) in cells) grid.addView(cell(v, l), LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(grid)
 
-        val dt = SimpleDateFormat("d MMMM yyyy, HH:mm:ss", Locale("ru")).format(Date(it.date))
+        val dt = SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "d MMMM yyyy HH:mm:ss"), Locale.getDefault()).format(Date(it.date))
         card.addView(line("🗓", dt))
-        val lens = when { f35 == 0 -> null; f35 < 25 -> "широкий модуль"; f35 < 50 -> "основной модуль"; else -> "телемодуль" }
+        val lens = when { f35 == 0 -> null; f35 < 25 -> getString(R.string.lens_wide); f35 < 50 -> getString(R.string.lens_main); else -> getString(R.string.lens_tele) }
         val res = e?.let { x ->
             val ww = x.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0); val hh = x.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0)
-            if (ww > 0 && hh > 0) "%d×%d · %.1f Мп".format(ww, hh, ww * hh / 1e6) else null
+            if (ww > 0 && hh > 0) getString(R.string.res_fmt, ww, hh, ww * hh / 1e6) else null
         }
         listOfNotNull(lens, res).joinToString("  ·  ").takeIf { s -> s.isNotEmpty() }?.let { s -> card.addView(line("📷", s)) }
         val files = listOfNotNull(it.jpg?.let { _ -> "JPG ${mb(it.jpgSize)}" }, it.dng?.let { _ -> "RAW ${mb(it.dngSize)}" }).joinToString("  ·  ")
@@ -426,11 +483,113 @@ class GalleryActivity : Activity() {
         if (ll != null) {
             val txt = (place ?: "%.5f, %.5f".format(Locale.US, ll[0], ll[1])) + "  ›"
             card.addView(line("📍", txt) {
-                runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${ll[0]},${ll[1]}?q=${ll[0]},${ll[1]}")))
-                }.onFailure { Toast.makeText(this, "Нет приложения карт", Toast.LENGTH_SHORT).show() }
-            })
-        } else card.addView(line("📍", "без геопозиции"))
+                openMap(ll[0], ll[1])
+            }.apply { setOnLongClickListener {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:${ll[0]},${ll[1]}?q=${ll[0]},${ll[1]}"))) }; true
+            } })
+        } else card.addView(line("📍", getString(R.string.no_location)))
+    }
+
+    private fun openMap(lat: Double, lon: Double) {
+        val u = "https://www.openstreetmap.org/?mlat=%.6f&mlon=%.6f#map=17/%.6f/%.6f".format(Locale.US, lat, lon, lat, lon)
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) }
+            .onFailure { Toast.makeText(this, getString(R.string.no_browser), Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun showVideo(it: ShotItem, pos: Int) {
+        verSwitch.visibility = View.GONE; makeJpgBtn.visibility = View.GONE; editBtn.visibility = View.GONE
+        big.visibility = View.GONE
+        topInfo.text = "${pos + 1} / ${items.size}  ·  ${it.badge}"
+        player.visibility = View.VISIBLE
+        player.setVideoURI(it.video)
+        player.setMediaController(MediaController(this).also { mc -> mc.setAnchorView(player) })
+        player.setOnPreparedListener { mp -> mp.isLooping = false; player.start() }
+        card.removeAllViews()
+        val token = ++loadToken
+        io.execute {
+            val mr = android.media.MediaMetadataRetriever()
+            val info = runCatching {
+                mr.setDataSource(this, it.video)
+                val w = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
+                val h = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+                val rot = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                val fps = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toFloatOrNull()
+                val loc = mr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_LOCATION)
+                arrayOf(if (rot % 180 == 0) "${w}×$h" else "${h}×$w", fps?.let { f -> getString(R.string.fps_fmt, f.roundToInt()) }, loc)
+            }.getOrNull()
+            mr.release()
+            ui.post {
+                if (token != loadToken) return@post
+                card.removeAllViews()
+                card.addView(line("🗓", SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(Locale.getDefault(), "d MMMM yyyy HH:mm:ss"), Locale.getDefault()).format(Date(it.date))))
+                card.addView(line("🎬", listOfNotNull(info?.get(0), info?.get(1), "%d:%02d".format(it.duration / 60000, it.duration / 1000 % 60)).joinToString("  ·  ")))
+                card.addView(line("💾", mb(it.videoSize)))
+                val m = info?.get(2)?.let { l -> Regex("([+-][0-9.]+)([+-][0-9.]+)").find(l) }
+                if (m != null) {
+                    val lat = m.groupValues[1].toDouble(); val lon = m.groupValues[2].toDouble()
+                    card.addView(line("📍", "%.5f, %.5f  ›".format(Locale.US, lat, lon)) { openMap(lat, lon) })
+                }
+            }
+        }
+    }
+
+    private fun edit() {
+        val it = items.getOrNull(cur) ?: return
+        val src = if (it.jpg != null && !(it.dng != null && showRaw)) it.jpg!! else it.dng!!
+        startActivityForResult(Intent(this, EditorActivity::class.java)
+            .putExtra("uri", src.toString()).putExtra("dng", src == it.dng)
+            .putExtra("base", it.base.removeSuffix("_edit")).putExtra("date", it.date), 9)
+    }
+
+    // ---------------- multi-select ----------------
+
+    private fun toggle(i: Int) { if (!selected.remove(i)) selected += i; refreshSelection() }
+    private fun clearSelection() { selected.clear(); refreshSelection() }
+
+    private fun refreshSelection() {
+        normalTop.visibility = if (selecting) View.GONE else View.VISIBLE
+        selTop.visibility = if (selecting) View.VISIBLE else View.GONE
+        selTitle.text = getString(R.string.selected_fmt, selected.size)
+        (list.adapter as? BaseAdapter)?.notifyDataSetChanged()
+    }
+
+    private fun batchShare() {
+        val uris = selected.flatMap { items[it].all }
+        if (uris.isEmpty()) return
+        send(uris, "application/octet-stream")
+    }
+
+    private fun batchJpg() {
+        val todo = selected.map { items[it] }.filter { it.jpg == null && it.dng != null }
+        if (todo.isEmpty()) { Toast.makeText(this, getString(R.string.no_raw_selected), Toast.LENGTH_SHORT).show(); return }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = todo.size; setPadding(dpi(24f), dpi(16f), dpi(24f), dpi(8f)) }
+        val dlg = AlertDialog.Builder(this).setTitle(getString(R.string.developing_n, todo.size)).setView(bar).setCancelable(false).show()
+        io.execute {
+            var ok = 0
+            todo.forEachIndexed { n, item ->
+                if (runCatching { PhotoIO.developRaw(this, item) }.isSuccess) ok++
+                ui.post { bar.progress = n + 1 }
+            }
+            ui.post {
+                dlg.dismiss()
+                Toast.makeText(this, getString(R.string.done_n, ok, todo.size), Toast.LENGTH_SHORT).show()
+                selected.clear(); cache.evictAll(); reload(); refreshSelection()
+            }
+        }
+    }
+
+    private fun batchDelete() {
+        val uris = selected.flatMap { items[it].all }
+        if (uris.isEmpty()) return
+        AlertDialog.Builder(this).setMessage(getString(R.string.delete_n, selected.size, uris.size))
+            .setPositiveButton(getString(R.string.delete)) { _, _ ->
+                try {
+                    uris.forEach { u -> contentResolver.delete(u, null, null) }
+                    selected.clear(); cache.evictAll(); reload(); refreshSelection()
+                } catch (e: SecurityException) {
+                    startIntentSenderForResult(MediaStore.createDeleteRequest(contentResolver, uris).intentSender, 8, null, 0, 0, 0)
+                }
+            }.setNegativeButton(getString(R.string.cancel), null).show()
     }
 
     // ---------------- actions ----------------
@@ -438,11 +597,13 @@ class GalleryActivity : Activity() {
     private fun shareMenu() {
         val it = items.getOrNull(cur) ?: return
         val opts = ArrayList<Pair<String, () -> Unit>>()
-        it.jpg?.let { u -> opts += "Фото (JPG, мессенджер может сжать)" to { send(listOf(u), "image/jpeg") } }
-        it.jpg?.let { u -> opts += "Файлом: JPG (без сжатия)" to { send(listOf(u), "application/octet-stream") } }
-        it.dng?.let { u -> opts += "Файлом: RAW (DNG)" to { send(listOf(u), "application/octet-stream") } }
-        if (it.jpg != null && it.dng != null) opts += "Файлами: JPG + RAW" to { send(it.all, "application/octet-stream") }
-        AlertDialog.Builder(this).setTitle("Поделиться")
+        it.video?.let { u -> opts += getString(R.string.share_video) to { send(listOf(u), "video/mp4") } }
+        it.video?.let { u -> opts += getString(R.string.share_video_file) to { send(listOf(u), "application/octet-stream") } }
+        it.jpg?.let { u -> opts += getString(R.string.share_photo) to { send(listOf(u), "image/jpeg") } }
+        it.jpg?.let { u -> opts += getString(R.string.share_jpg_file) to { send(listOf(u), "application/octet-stream") } }
+        it.dng?.let { u -> opts += getString(R.string.share_raw_file) to { send(listOf(u), "application/octet-stream") } }
+        if (it.jpg != null && it.dng != null) opts += getString(R.string.share_both) to { send(it.all, "application/octet-stream") }
+        AlertDialog.Builder(this).setTitle(getString(R.string.share))
             .setItems(opts.map { o -> o.first }.toTypedArray()) { _, w -> opts[w].second() }.show()
     }
 
@@ -453,62 +614,29 @@ class GalleryActivity : Activity() {
         val clip = ClipData.newRawUri("", uris[0]); uris.drop(1).forEach { u -> clip.addItem(ClipData.Item(u)) }
         i.clipData = clip
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(i, "Отправить"))
+        startActivity(Intent.createChooser(i, getString(R.string.send)))
     }
 
     private fun openExternal() {
         val it = items.getOrNull(cur) ?: return
         val u = if (it.jpg != null && it.dng != null && showRaw) it.dng!! else it.main
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
-            .onFailure { Toast.makeText(this, "Нет приложения для этого файла", Toast.LENGTH_SHORT).show() }
+            .onFailure { Toast.makeText(this, getString(R.string.no_app), Toast.LENGTH_SHORT).show() }
     }
 
     /** Develop the DNG with the system raw decoder and save a JPG next to it. */
     private fun makeJpg() {
         val it = items.getOrNull(cur) ?: return
         val dng = it.dng ?: return
-        val dlg = AlertDialog.Builder(this).setMessage("Проявляю RAW…").setCancelable(false).show()
-        val q = AppSettings(this).jpegQuality
+        val dlg = AlertDialog.Builder(this).setMessage(getString(R.string.developing)).setCancelable(false).show()
         val baseName = it.base
         io.execute {
-            val r = runCatching {
-                val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, dng)) { d, _, _ ->
-                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }
-                val ex = contentResolver.openFileDescriptor(dng, "r")!!.use { fd -> ExifInterface(fd.fileDescriptor) }
-                val cv = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, "${it.base}.jpg")
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, AppSettings.FOLDER)
-                    put(MediaStore.Images.Media.DATE_TAKEN, it.date)
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val uri = contentResolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), cv)!!
-                contentResolver.openOutputStream(uri)!!.use { o -> bmp.compress(Bitmap.CompressFormat.JPEG, q, o) }
-                // the decoder already rotated the pixels, so the JPG is stored upright
-                val extra = HashMap<String, String>()
-                DngRead.read(contentResolver, dng)?.let { d ->
-                    if (d.t > 0) extra[ExifInterface.TAG_EXPOSURE_TIME] = "%.7f".format(Locale.US, d.t)
-                    if (d.f > 0) extra[ExifInterface.TAG_F_NUMBER] = "%.2f".format(Locale.US, d.f)
-                    if (d.iso > 0) extra[ExifInterface.TAG_ISO_SPEED_RATINGS] = d.iso.toString()
-                    if (d.focal > 0) {
-                        extra[ExifInterface.TAG_FOCAL_LENGTH] = "${(d.focal * 1000).roundToInt()}/1000"
-                        extra[ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM] = eqFocal(d.focal).toString()
-                    }
-                }
-                val stamp = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(it.date))
-                extra[ExifInterface.TAG_DATETIME_ORIGINAL] = stamp; extra[ExifInterface.TAG_DATETIME] = stamp
-                extra[ExifInterface.TAG_MAKE] = "nubia"; extra[ExifInterface.TAG_MODEL] = "NX725J"
-                ExifTools.copy(ex, contentResolver, uri, ExifInterface.ORIENTATION_NORMAL, extra)
-                cv.clear(); cv.put(MediaStore.Images.Media.IS_PENDING, 0)
-                contentResolver.update(uri, cv, null, null)
-                bmp.recycle()
-            }
+            val r = runCatching { PhotoIO.developRaw(this, it) }
             ui.post {
                 dlg.dismiss()
-                r.onFailure { e -> Toast.makeText(this, "Не получилось: ${e.message}", Toast.LENGTH_LONG).show() }
+                r.onFailure { e -> Toast.makeText(this, getString(R.string.failed_fmt, e.message ?: ""), Toast.LENGTH_LONG).show() }
                 r.onSuccess {
-                    Toast.makeText(this, "JPG сохранён рядом с RAW", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.jpg_saved), Toast.LENGTH_SHORT).show()
                     cache.remove(baseName); reload()
                     show(items.indexOfFirst { x -> x.base == baseName }.coerceAtLeast(0))
                 }
@@ -518,9 +646,9 @@ class GalleryActivity : Activity() {
 
     private fun delete() {
         val it = items.getOrNull(cur) ?: return
-        val what = if (it.all.size > 1) "оба файла (JPG и RAW)" else "этот снимок"
-        AlertDialog.Builder(this).setMessage("Удалить $what?")
-            .setPositiveButton("Удалить") { _, _ ->
+        val what = if (it.all.size > 1) getString(R.string.both_files) else getString(R.string.this_shot)
+        AlertDialog.Builder(this).setMessage(getString(R.string.delete_q, what))
+            .setPositiveButton(getString(R.string.delete)) { _, _ ->
                 try {
                     it.all.forEach { u -> contentResolver.delete(u, null, null) }
                     afterDelete()
@@ -528,11 +656,20 @@ class GalleryActivity : Activity() {
                     val req = MediaStore.createDeleteRequest(contentResolver, it.all)
                     startIntentSenderForResult(req.intentSender, 7, null, 0, 0, 0)
                 }
-            }.setNegativeButton("Отмена", null).show()
+            }.setNegativeButton(getString(R.string.cancel), null).show()
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onActivityResult(rc: Int, res: Int, data: Intent?) { if (rc == 7 && res == RESULT_OK) afterDelete() }
+    override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
+        if (rc == 7 && res == RESULT_OK) afterDelete()
+        if (rc == 8 && res == RESULT_OK) { selected.clear(); cache.evictAll(); reload(); refreshSelection() }
+        if (rc == 9 && res == RESULT_OK) {
+            val base = data?.getStringExtra("base") ?: return
+            cache.evictAll(); reload()
+            val i = items.indexOfFirst { it.base == base }
+            if (i >= 0) show(i)
+        }
+    }
 
     private fun afterDelete() {
         val keep = cur

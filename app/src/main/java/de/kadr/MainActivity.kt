@@ -47,6 +47,12 @@ class MainActivity : Activity() {
     private lateinit var profileRow: LinearLayout
     private val fmtChips = HashMap<Fmt, Chip>()
     private lateinit var gridChip: Chip; private lateinit var histChip: Chip; private lateinit var levelChip: Chip
+    private lateinit var bktChip: Chip; private lateinit var snapChip: Chip; private lateinit var modeChip: Chip
+    private lateinit var wbDial: DialView
+    private lateinit var segFmt: View
+    private lateinit var dialBox: LinearLayout
+    private var videoMode = false
+    private var recStart = 0L
     private lateinit var wbChip: Chip; private lateinit var timerChip: Chip; private lateinit var afChip: Chip; private lateinit var meterChip: Chip
 
     private val ui = Handler(Looper.getMainLooper())
@@ -108,6 +114,7 @@ class MainActivity : Activity() {
         cam.onShutter = { if (settings.sound) sound.play(MediaActionSound.SHUTTER_CLICK); overlay.flash() }
         cam.thumbProvider = { if (texture.isAvailable) texture.getBitmap(192, 256) else null }
         cam.onSaved = { uri, raw, bytes -> onSaved(uri, raw, bytes) }
+        cam.onVideoSaved = { Toast.makeText(this, getString(R.string.video_saved), Toast.LENGTH_SHORT).show(); loadLastThumb() }
         val need = ArrayList<String>()
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) need += Manifest.permission.CAMERA
         if (settings.geo && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -119,7 +126,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
-        else Toast.makeText(this, "Нужен доступ к камере", Toast.LENGTH_LONG).show()
+        else Toast.makeText(this, getString(R.string.need_camera), Toast.LENGTH_LONG).show()
         startLocation()
     }
 
@@ -131,6 +138,9 @@ class MainActivity : Activity() {
         cam.setJpeg(settings.jpegQuality, settings.noise, settings.sharp)
         cam.fixRawColor = settings.fixRaw
         cam.maxJpegBytes = settings.maxJpegMb * 1024L * 1024L
+        cam.artist = settings.author.takeIf { it.isNotBlank() }
+        cam.watermark = settings.watermark
+        cam.videoQuality = settings.videoQuality
         startLocation()
         buildProfileRow(); applyProfile(false)
         loadLastThumb()
@@ -195,6 +205,7 @@ class MainActivity : Activity() {
             fmtChips[f] = c; seg.addView(c)
         }
         top.addView(seg)
+        segFmt = seg
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         gridChip = Chip(this, "#").apply { setOnClickListener { on = !on; this@MainActivity.overlay.grid = on; prefs.edit().putBoolean("grid", on).apply() } }
         histChip = Chip(this, "▟").apply { setOnClickListener { on = !on; hist.visibility = if (on) View.VISIBLE else View.GONE; prefs.edit().putBoolean("hist", on).apply() } }
@@ -248,6 +259,16 @@ class MainActivity : Activity() {
             (c.background as GradientDrawable).alpha = 210
             moduleRow.addView(c, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(3f); rightMargin = dpi(3f) })
         }
+        wbDial = DialView(this, getString(R.string.dial_wb), true).apply {
+            format = { "${it.toInt()}K" }
+            isMajor = { it.toInt() % 1000 == 0 }
+            setValues(DoubleArray(81) { 2000.0 + it * 100 }, 5500.0)
+            onManual = { v -> cam.setKelvin(v.toInt()); refreshChips() }
+            onAuto = { cam.setKelvin(null); refreshChips() }
+            visibility = View.GONE
+            alpha = 0.92f
+        }
+        bottomOverlay.addView(wbDial, LinearLayout.LayoutParams(-1, dpi(46f)).apply { bottomMargin = dpi(6f) })
         bottomOverlay.addView(moduleRow)
         pv.addView(bottomOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -257,19 +278,33 @@ class MainActivity : Activity() {
             tapMeter = false
             metering = Metering.values()[(metering.ordinal + 1) % Metering.values().size]
             Toast.makeText(this@MainActivity, when (metering) {
-                Metering.MATRIX -> "Матрица: яркость по всему кадру"
-                Metering.CENTER -> "Центр: в основном середина кадра"
-                Metering.SPOT -> "Точка: маленький круг в центре или там, куда тапнул"
-                Metering.HIGHLIGHT -> "Без пересвета: как матрица, но самые яркие места (небо) не выбиваются в белое"
+                Metering.MATRIX -> getString(R.string.meter_matrix_hint)
+                Metering.CENTER -> getString(R.string.meter_center_hint)
+                Metering.SPOT -> getString(R.string.meter_spot_hint)
+                Metering.HIGHLIGHT -> getString(R.string.meter_hl_hint)
             }, Toast.LENGTH_SHORT).show()
             refreshChips()
         } }
-        wbChip = Chip(this, "").apply { setOnClickListener { setWb(Wb.values()[(wb.ordinal + 1) % Wb.values().size]) } }
+        wbChip = Chip(this, "").apply {
+            setOnClickListener {
+                if (cam.wbKelvin != null) { cam.setKelvin(null); wbDial.setAuto(); wbDial.visibility = View.GONE; refreshChips() }
+                else setWb(Wb.values()[(wb.ordinal + 1) % Wb.values().size])
+            }
+            setOnLongClickListener {
+                wbDial.visibility = if (wbDial.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); true
+            }
+        }
+        bktChip = Chip(this, "").apply {
+            setOnClickListener { prefs.edit().putBoolean("bkt", !prefs.getBoolean("bkt", false)).apply(); refreshChips() }
+            setOnLongClickListener { askBracket(); true }
+        }
+        snapChip = Chip(this, getString(R.string.snap_photo)).apply { setOnClickListener { cam.snapshot(deviceRot) } }
         timerChip = Chip(this, "").apply {
             setOnClickListener { timer = when (timer) { 0 -> 3; 3 -> 10; else -> 0 }; refreshChips() }
             setOnLongClickListener { askTimer(); true }
         }
-        for (c in listOf(afChip, meterChip, wbChip, timerChip)) {
+        for (c in listOf(afChip, meterChip, wbChip, timerChip, bktChip, snapChip)) {
             c.textSize = 13f
             (c.background as GradientDrawable).alpha = 200
             side.addView(c, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dpi(6f) })
@@ -292,15 +327,15 @@ class MainActivity : Activity() {
         // ---- controls
         val ctl = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
 
-        evDial = DialView(this, "ЭКСПОКОРР.", false).apply {
+        evDial = DialView(this, getString(R.string.dial_ev), false).apply {
             badgeText = "0"
             format = { Fmt3.ev(it) }
             isMajor = { abs(it - it.roundToInt()) < 1e-6 }
             setValues(DoubleArray(19) { (it - 9) / 3.0 }, 0.0)
-            onManual = { v -> ev = v; recompute() }
-            onAuto = { ev = 0.0; setManual(0.0); recompute() }
+            onManual = { v -> ev = v; cam.evComp = v; if (videoMode) cam.refresh(); recompute() }
+            onAuto = { ev = 0.0; cam.evComp = 0.0; setManual(0.0); if (videoMode) cam.refresh(); recompute() }
         }
-        sDial = DialView(this, "ВЫДЕРЖКА", true).apply {
+        sDial = DialView(this, getString(R.string.lbl_shutter), true).apply {
             format = { Fmt3.shutter(it) }
             isMajor = { abs(log2(it) - log2(it).roundToInt()) < 0.02 }
             onManual = { v -> manualT = v; recompute() }
@@ -312,12 +347,14 @@ class MainActivity : Activity() {
             onManual = { v -> manualIso = v; recompute() }
             onAuto = { manualIso = null; recompute() }
         }
+        dialBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (d in listOf(sDial, isoDial, evDial)) {
-            ctl.addView(d, LinearLayout.LayoutParams(-1, dpi(46f)).apply { topMargin = dpi(2f) })
+            dialBox.addView(d, LinearLayout.LayoutParams(-1, dpi(46f)).apply { topMargin = dpi(2f) })
         }
+        ctl.addView(dialBox)
 
         val profLine = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dpi(8f), 0, 0, 0) }
-        val add = Chip(this, "＋ профиль").apply { textSize = 13f; on = false; setOnClickListener { editProfile(-1) } }
+        val add = Chip(this, getString(R.string.add_profile)).apply { textSize = 13f; on = false; setOnClickListener { editProfile(-1) } }
         add.accent = 0xFF5CE07A.toInt()
         profLine.addView(add, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(6f) })
         val ps = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
@@ -342,7 +379,11 @@ class MainActivity : Activity() {
         setupShutter()
         bottom.addView(shutterBtn, FrameLayout.LayoutParams(dpi(76f), dpi(76f), Gravity.CENTER))
         val edit = Chip(this, "⚙").apply { textSize = 18f; setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) } }
-        bottom.addView(edit, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dpi(28f) })
+        modeChip = Chip(this, "").apply { textSize = 13f; setOnClickListener { setVideoMode(!videoMode) } }
+        val rightCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+        rightCol.addView(modeChip, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dpi(6f) })
+        rightCol.addView(edit)
+        bottom.addView(rightCol, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dpi(18f) })
         ctl.addView(bottom, LinearLayout.LayoutParams(-1, 0, 1f))
 
         root.addView(ctl, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -386,7 +427,7 @@ class MainActivity : Activity() {
         manualT = null; manualIso = null
         evDial.setManual(ev); sDial.setAuto(); isoDial.setAuto()
         refreshChips(); recompute()
-        if (fromTap) Toast.makeText(this, "Профиль: ${p.name}", Toast.LENGTH_SHORT).show()
+        if (fromTap) Toast.makeText(this, getString(R.string.profile_toast, p.name), Toast.LENGTH_SHORT).show()
     }
 
     private fun setFormat(f: Fmt, save: Boolean) {
@@ -398,14 +439,21 @@ class MainActivity : Activity() {
     private fun setWb(w: Wb) { wb = w; cam.setWb(w.mode); if (::wbChip.isInitialized) refreshChips() }
 
     private fun refreshChips() {
-        wbChip.text = wb.label
-        timerChip.text = if (timer == 0) "⏱ выкл" else "⏱ ${timer}с"
+        wbChip.text = cam.wbKelvin?.let { "${it}K" } ?: wb.label(this)
+        wbChip.on = cam.wbKelvin != null
+        val bkt = prefs.getBoolean("bkt", false)
+        bktChip.text = if (bkt) "BKT ${prefs.getInt("bktN", 3)}×±${Fmt3.ev(prefs.getFloat("bktS", 1f).toDouble()).trimStart('+')}" else "BKT"
+        bktChip.on = bkt
+        bktChip.visibility = if (videoMode) View.GONE else View.VISIBLE
+        snapChip.visibility = if (videoMode) View.VISIBLE else View.GONE
+        modeChip.text = if (videoMode) getString(R.string.mode_photo) else getString(R.string.mode_video)
+        timerChip.text = if (timer == 0) getString(R.string.timer_off) else getString(R.string.timer_s, timer)
         afChip.text = when {
             cam.isManualFocus -> "MF"
             afLocked -> "AF●"
             else -> "AF-C"
         }
-        meterChip.text = if (tapMeter) "◉ по тапу" else metering.label
+        meterChip.text = if (tapMeter) getString(R.string.tap_meter) else metering.label(this)
         overlay.spotMode = metering == Metering.SPOT || tapMeter
         updateReadout()
     }
@@ -426,7 +474,7 @@ class MainActivity : Activity() {
 
     private fun onModuleOpened(m: Module) {
         refreshDials(); refreshChips()
-        if (fmt != Fmt.JPEG && !cam.rawAvailable) Toast.makeText(this, "RAW недоступен на этом модуле", Toast.LENGTH_SHORT).show()
+        if (fmt != Fmt.JPEG && !cam.rawAvailable) Toast.makeText(this, getString(R.string.raw_unavailable), Toast.LENGTH_SHORT).show()
         cam.setPreviewExposure(shot)
     }
 
@@ -453,7 +501,7 @@ class MainActivity : Activity() {
             cam.isManualFocus -> resetFocus()
             else -> {
                 val m = cam.module
-                if (m.minFocus <= 0f) { Toast.makeText(this, "У этого модуля фиксированный фокус", Toast.LENGTH_SHORT).show(); return }
+                if (m.minFocus <= 0f) { Toast.makeText(this, getString(R.string.fixed_focus), Toast.LENGTH_SHORT).show(); return }
                 focusSeek.visibility = View.VISIBLE
                 focusSeek.progress = seekFromFocus(cam.lastFocusDistance)
                 cam.manualFocus(cam.lastFocusDistance)
@@ -504,14 +552,14 @@ class MainActivity : Activity() {
     private fun askTimer() {
         val input = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(if (timer > 0) timer.toString() else ""); hint = "секунды"
+            setText(if (timer > 0) timer.toString() else ""); hint = getString(R.string.seconds)
             setSelection(text.length)
         }
-        android.app.AlertDialog.Builder(this).setTitle("Таймер, секунд").setView(input)
+        android.app.AlertDialog.Builder(this).setTitle(getString(R.string.timer_title)).setView(input)
             .setPositiveButton("OK") { _, _ ->
                 timer = input.text.toString().toIntOrNull()?.coerceIn(0, 3600) ?: 0
                 refreshChips()
-            }.setNegativeButton("Отмена", null).show()
+            }.setNegativeButton(getString(R.string.cancel), null).show()
         input.requestFocus()
     }
 
@@ -525,6 +573,7 @@ class MainActivity : Activity() {
         override fun run() {
             ui.postDelayed(this, 120)
             if (!opened || !texture.isAvailable) return
+            if (videoMode) { updateReadout(); return }
             val ts = texture.surfaceTexture?.timestamp ?: return
             if (ts == lastFrameTs) return
             val frameShot = cam.shotForFrame(ts) ?: return
@@ -633,10 +682,21 @@ class MainActivity : Activity() {
 
     private fun updateReadout() {
         if (!::readout.isInitialized) return
+        if (videoMode) {
+            val v = cam.videoShot
+            val q = "${if (cam.videoSize.width >= 3840) "4K" else "${cam.videoSize.height}p"} ${cam.videoFps}"
+            val t = if (cam.recording) {
+                val sec = (System.currentTimeMillis() - recStart) / 1000
+                "● %02d:%02d   ".format(sec / 60, sec % 60)
+            } else ""
+            readout.text = t + q + (v?.let { "   ${Fmt3.shutter(it.t)}  ISO ${Fmt3.iso(it.iso)}" } ?: "") + (if (ev != 0.0) "   EV${Fmt3.ev(ev)}" else "")
+            readout.setTextColor(if (cam.recording) 0xFFFF5050.toInt() else Color.WHITE)
+            return
+        }
         val sb = StringBuilder()
         sb.append(Fmt3.shutter(shot.t)).append("   ISO ").append(Fmt3.iso(shot.iso))
         if (ev != 0.0) sb.append("   EV").append(Fmt3.ev(ev))
-        if (abs(offStops) >= 0.3) sb.append("   ").append(if (offStops > 0) "темно " else "ярко ").append(Fmt3.ev(-offStops))
+        if (abs(offStops) >= 0.3) sb.append("   ").append(if (offStops > 0) getString(R.string.dark) + " " else getString(R.string.bright) + " ").append(Fmt3.ev(-offStops))
         if (aeLock) sb.append("   AE-L")
         val busy = cam.busy
         if (busy > 0) sb.append("   ●$busy")
@@ -662,7 +722,7 @@ class MainActivity : Activity() {
                 MotionEvent.ACTION_DOWN -> {
                     pressAt = System.currentTimeMillis()
                     v.alpha = 0.7f
-                    ui.postDelayed(holdStart, 450)
+                    if (!videoMode) ui.postDelayed(holdStart, 450)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.alpha = 1f; v.scaleX = 1f; v.scaleY = 1f
@@ -677,6 +737,7 @@ class MainActivity : Activity() {
 
     private fun shoot() {
         if (!opened) return
+        if (videoMode) { toggleRecording(); return }
         if (timer > 0) {
             var left = timer
             val tick = object : Runnable {
@@ -690,7 +751,72 @@ class MainActivity : Activity() {
         } else fire()
     }
 
-    private fun fire() = cam.capture(shot, fmt, prof.burst.coerceIn(1, 20), deviceRot)
+    private fun fire() {
+        if (prefs.getBoolean("bkt", false))
+            cam.captureBracket(shot, fmt, prefs.getInt("bktN", 3), prefs.getFloat("bktS", 1f).toDouble(), deviceRot)
+        else cam.capture(shot, fmt, prof.burst.coerceIn(1, 20), deviceRot)
+    }
+
+    // ------------------------------------------------------------------ video / bracketing
+
+    private fun setVideoMode(on: Boolean) {
+        if (cam.recording) return
+        if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3)
+        videoMode = on
+        cam.videoMode = on
+        cam.videoQuality = settings.videoQuality
+        cam.evComp = ev
+        segFmt.visibility = if (on) View.INVISIBLE else View.VISIBLE
+        sDial.visibility = if (on) View.GONE else View.VISIBLE
+        isoDial.visibility = if (on) View.GONE else View.VISIBLE
+        val pv = texture.parent as FrameLayout
+        val h = pv.height.takeIf { it > 0 } ?: (resources.displayMetrics.widthPixels * 4 / 3)
+        texture.layoutParams = if (on) FrameLayout.LayoutParams(h * 9 / 16, -1, Gravity.CENTER_HORIZONTAL) else FrameLayout.LayoutParams(-1, -1)
+        (shutterBtn.background as GradientDrawable).setColor(if (on) 0xFFE53935.toInt() else Color.WHITE)
+        refreshChips()
+        openCamera()
+    }
+
+    private val recTick = object : Runnable { override fun run() { if (cam.recording) { updateReadout(); ui.postDelayed(this, 500) } } }
+
+    private fun toggleRecording() {
+        if (cam.recording) {
+            cam.stopRecording()
+            (shutterBtn.background as GradientDrawable).cornerRadius = dp(38f)
+            shutterBtn.background.let { (it as GradientDrawable).shape = GradientDrawable.OVAL }
+            ui.postDelayed({ updateReadout() }, 300)
+        } else {
+            val audio = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            cam.startRecording(deviceRot, audio, settings.author.takeIf { it.isNotBlank() })
+            recStart = System.currentTimeMillis()
+            (shutterBtn.background as GradientDrawable).apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(14f) }
+            ui.postDelayed(recTick, 300)
+        }
+    }
+
+    private fun askBracket() {
+        val counts = intArrayOf(3, 5, 7)
+        val steps = floatArrayOf(1 / 3f, 2 / 3f, 1f, 1.5f, 2f)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(20f), dpi(10f), dpi(20f), 0) }
+        var n = prefs.getInt("bktN", 3); var st = prefs.getFloat("bktS", 1f)
+        fun row(items: List<String>, sel: Int, pick: (Int) -> Unit): View {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val cs = ArrayList<Chip>()
+            items.forEachIndexed { i, t ->
+                val c = Chip(this, t).apply { on = i == sel; setOnClickListener { cs.forEachIndexed { j, x -> x.on = j == i }; pick(i) } }
+                cs += c; r.addView(c, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(6f) })
+            }
+            return HorizontalScrollView(this).apply { addView(r) }
+        }
+        col.addView(TextView(this).apply { text = getString(R.string.bkt_frames); setTextColor(Color.WHITE) })
+        col.addView(row(counts.map { "$it" }, counts.indexOf(n).coerceAtLeast(0)) { n = counts[it] })
+        col.addView(TextView(this).apply { text = getString(R.string.bkt_step); setTextColor(Color.WHITE); setPadding(0, dpi(12f), 0, 0) })
+        col.addView(row(steps.map { "±" + Fmt3.ev(it.toDouble()).trimStart('+') + " EV" }, steps.indexOfFirst { abs(it - st) < 0.01f }.coerceAtLeast(0)) { st = steps[it] })
+        android.app.AlertDialog.Builder(this).setTitle(getString(R.string.bkt_title)).setView(col)
+            .setPositiveButton("OK") { _, _ -> prefs.edit().putInt("bktN", n).putFloat("bktS", st).putBoolean("bkt", true).apply(); refreshChips() }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
 
     override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
         if (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_CAMERA) {

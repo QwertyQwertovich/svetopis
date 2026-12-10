@@ -28,7 +28,7 @@ class ProfileEditorActivity : Activity() {
         list = store.load()
         index = intent.getIntExtra("index", -1)
         p = if (index in list.indices) list[index].copyDeep()
-            else Presets.all()[0].copy(name = "Профиль ${list.size + 1}").copyDeep()
+            else Presets.all(this)[0].copy(name = getString(R.string.new_profile_fmt, list.size + 1)).copyDeep()
 
         val scroll = ScrollView(this).apply { setBackgroundColor(0xFF0E0E0E.toInt()) }
         scroll.setOnApplyWindowInsetsListener { v, ins -> v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom); ins }
@@ -37,17 +37,17 @@ class ProfileEditorActivity : Activity() {
 
         val name = EditText(this).apply {
             setText(p.name); setTextColor(Color.WHITE); textSize = 22f; inputType = InputType.TYPE_CLASS_TEXT
-            setSingleLine(); hint = "Название"
+            setSingleLine(); hint = getString(R.string.name_hint)
             addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { p.name = s.toString().ifBlank { "Профиль" } }
+                override fun afterTextChanged(s: android.text.Editable?) { p.name = s.toString().ifBlank { getString(R.string.profile_default) } }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
         }
         col.addView(name)
 
-        col.addView(header("Программа экспозиции"))
-        col.addView(note("Линия идёт от яркой сцены (слева внизу) к тёмной. Чем темнее, тем дальше по линии: горизонтальный участок удлиняет выдержку, вертикальный поднимает ISO, наклонный делает и то и другое. Первая и последняя точки — рамки. Перетаскивай точки, тап по пустому месту добавляет точку, долгое нажатие на точку удаляет. Тень — то, что не умеет текущий модуль."))
+        col.addView(header(getString(R.string.pe_program)))
+        col.addView(note(getString(R.string.pe_program_hint)))
         curve = ProgramCurveView(this)
         curve.points = p.points
         intent.getDoubleArrayExtra("limits")?.let { curve.limits = it }
@@ -58,22 +58,22 @@ class ProfileEditorActivity : Activity() {
         summary = TextView(this).apply { setTextColor(0xFFBBBBBB.toInt()); textSize = 13f; setPadding(0, dpi(4f), 0, 0) }
         col.addView(summary)
 
-        col.addView(note("Начать с шаблона:"))
+        col.addView(note(getString(R.string.pe_templates)))
         val presetRow = flow()
-        for (pr in Presets.all()) presetRow.addView(chip(pr.name) {
+        for (pr in Presets.all(this)) presetRow.addView(chip(pr.name) {
             p.points = pr.points.toMutableList(); curve.points = p.points; refreshSummary()
         })
-        presetRow.addView(chip("Приоритет выдержки") {
+        presetRow.addView(chip(getString(R.string.pe_shutter_prio)) {
             val a = p.points.first(); val z = p.points.last()
             p.points = mutableListOf(a, PPoint(a.t, z.iso), z); curve.points = p.points; refreshSummary()
         })
-        presetRow.addView(chip("Приоритет ISO") {
+        presetRow.addView(chip(getString(R.string.pe_iso_prio)) {
             val a = p.points.first(); val z = p.points.last()
             p.points = mutableListOf(a, PPoint(z.t, a.iso), z); curve.points = p.points; refreshSummary()
         })
         col.addView(presetRow)
 
-        col.addView(header("Поправка экспозиции"))
+        col.addView(header(getString(R.string.pe_ev)))
         val evLabel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15f }
         val evSeek = SeekBar(this).apply {
             max = 18; progress = (p.ev * 3).roundToInt() + 9
@@ -86,34 +86,34 @@ class ProfileEditorActivity : Activity() {
         evLabel.text = "EV " + Fmt3.ev(p.ev)
         col.addView(evLabel); col.addView(evSeek)
 
-        col.addView(header("Замер"))
-        col.addView(choice(Metering.values().map { it.label }, p.metering.ordinal) { p.metering = Metering.values()[it] })
-        col.addView(header("Баланс белого"))
-        col.addView(choice(Wb.values().map { it.label }, p.wb.ordinal) { p.wb = Wb.values()[it] })
-        col.addView(header("Формат при выборе профиля"))
-        col.addView(choice(listOf("Не менять") + Fmt.values().map { it.label }, (p.format?.ordinal ?: -1) + 1) {
+        col.addView(header(getString(R.string.pe_metering)))
+        col.addView(choice(Metering.values().map { it.label(this) }, p.metering.ordinal) { p.metering = Metering.values()[it] })
+        col.addView(header(getString(R.string.pe_wb)))
+        col.addView(choice(Wb.values().map { it.label(this) }, p.wb.ordinal) { p.wb = Wb.values()[it] })
+        col.addView(header(getString(R.string.pe_format)))
+        col.addView(choice(listOf(getString(R.string.pe_keep)) + Fmt.values().map { it.label }, (p.format?.ordinal ?: -1) + 1) {
             p.format = if (it == 0) null else Fmt.values()[it - 1]
         })
 
-        col.addView(header("Серия по нажатию"))
-        col.addView(note("Сколько кадров снимать за одно нажатие. Удержание кнопки всегда снимает непрерывно, пока держишь."))
+        col.addView(header(getString(R.string.pe_burst)))
+        col.addView(note(getString(R.string.pe_burst_hint)))
         col.addView(choice(listOf("1", "3", "5", "10"), listOf(1, 3, 5, 10).indexOf(p.burst).coerceAtLeast(0)) {
             p.burst = listOf(1, 3, 5, 10)[it]
         })
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dpi(22f), 0, 0) }
-        actions.addView(chip("Сохранить", true) { save() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dpi(6f) })
-        actions.addView(chip("Отмена") { finish() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dpi(6f) })
+        actions.addView(chip(getString(R.string.save), true) { save() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dpi(6f) })
+        actions.addView(chip(getString(R.string.cancel)) { finish() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dpi(6f) })
         if (index in list.indices) {
-            actions.addView(chip("Копия") {
+            actions.addView(chip(getString(R.string.copy)) {
                 list.add(p.copyDeep().also { it.name = it.name + " 2" }); store.save(list); store.selected = list.size - 1; finish()
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dpi(6f) })
-            actions.addView(chip("Удалить") {
+            actions.addView(chip(getString(R.string.delete)) {
                 if (list.size <= 1) return@chip
-                AlertDialog.Builder(this).setMessage("Удалить профиль «${p.name}»?")
-                    .setPositiveButton("Удалить") { _, _ ->
+                AlertDialog.Builder(this).setMessage(getString(R.string.delete_profile_q, p.name))
+                    .setPositiveButton(getString(R.string.delete)) { _, _ ->
                         list.removeAt(index); store.save(list); store.selected = 0; finish()
-                    }.setNegativeButton("Нет", null).show()
+                    }.setNegativeButton(getString(R.string.no), null).show()
             }, LinearLayout.LayoutParams(0, -2, 1f))
         }
         col.addView(actions)
@@ -131,16 +131,16 @@ class ProfileEditorActivity : Activity() {
     private fun refreshSummary() {
         val pts = p.points
         val a = pts.first(); val z = pts.last()
-        bounds.text = "Выдержка ${Fmt3.shutter(a.t)} … ${Fmt3.shutter(z.t)}    ISO ${Fmt3.iso(a.iso)} … ${Fmt3.iso(z.iso)}"
+        bounds.text = getString(R.string.pe_bounds, Fmt3.shutter(a.t), Fmt3.shutter(z.t), Fmt3.iso(a.iso), Fmt3.iso(z.iso))
         summary.text = buildString {
             for (i in 0 until pts.size - 1) {
                 val s = pts[i]; val e = pts[i + 1]
                 val dt = kotlin.math.log2(e.t / s.t); val di = kotlin.math.log2(e.iso / s.iso)
                 val what = when {
                     dt < 0.05 && di < 0.05 -> "—"
-                    di < 0.05 -> "удлиняет выдержку"
-                    dt < 0.05 -> "поднимает ISO"
-                    else -> "выдержка и ISO вместе (%.0f%% выдержкой)".format(dt / (dt + di) * 100)
+                    di < 0.05 -> getString(R.string.seg_shutter)
+                    dt < 0.05 -> getString(R.string.seg_iso)
+                    else -> getString(R.string.seg_both, (dt / (dt + di) * 100).roundToInt())
                 }
                 append("${i + 1}. ${Fmt3.shutter(s.t)}·${Fmt3.iso(s.iso)} → ${Fmt3.shutter(e.t)}·${Fmt3.iso(e.iso)}: $what\n")
             }

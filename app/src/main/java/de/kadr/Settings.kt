@@ -23,5 +23,12 @@ class AppSettings(ctx: Context) {
     var autoUpdate: Boolean
         get() = sp.getBoolean("autoupd", true); set(v) = sp.edit().putBoolean("autoupd", v).apply()
 
+    var author: String
+        get() = sp.getString("author", "") ?: ""; set(v) = sp.edit().putString("author", v.trim()).apply()
+    var watermark: Boolean
+        get() = sp.getBoolean("wm", false); set(v) = sp.edit().putBoolean("wm", v).apply()
+    var videoQuality: Int
+        get() = sp.getInt("vq", 0); set(v) = sp.edit().putInt("vq", v).apply()
+
     companion object { const val FOLDER = "DCIM/Kadr" }
 }

@@ -298,7 +298,7 @@ class DialView(ctx: Context, private val title: String, private val hasAuto: Boo
     var values: DoubleArray = doubleArrayOf(0.0); private set
     var format: (Double) -> String = { it.toString() }
     var isMajor: (Double) -> Boolean = { true }
-    var badgeText = "АВТО"
+    var badgeText = ctx.getString(R.string.auto)
     var onManual: ((Double) -> Unit)? = null
     var onAuto: (() -> Unit)? = null
     var auto = hasAuto; private set

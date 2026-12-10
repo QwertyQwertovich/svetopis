@@ -20,7 +20,8 @@ object ExifTools {
         ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_SOFTWARE,
         ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE,
         ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
-        ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP, ExifInterface.TAG_GPS_PROCESSING_METHOD
+        ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP, ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        ExifInterface.TAG_ARTIST, ExifInterface.TAG_COPYRIGHT
     )
 
     fun copy(src: ExifInterface, cr: ContentResolver, dst: Uri, orientation: Int? = null, extra: Map<String, String> = emptyMap()) {
@@ -51,6 +52,33 @@ object ExifTools {
         }
         bmp.recycle()
         return out
+    }
+
+    /** Draws a small signature in the bottom-right corner, respecting the EXIF orientation of the JPEG. */
+    fun watermark(jpeg: ByteArray, text: String, quality: Int): ByteArray {
+        val opts = BitmapFactory.Options().apply { inMutable = true }
+        val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) ?: return jpeg
+        val rot = when (read(jpeg).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90; 3 -> 180; 8 -> 270; else -> 0 }
+        val c = android.graphics.Canvas(bmp)
+        // draw in the upright frame: rotate the canvas so text ends up bottom-right after viewers apply the orientation
+        val uw = if (rot == 90 || rot == 270) bmp.height else bmp.width
+        val uh = if (rot == 90 || rot == 270) bmp.width else bmp.height
+        when (rot) {
+            90 -> { c.translate(bmp.width.toFloat(), 0f); c.rotate(90f) }
+            180 -> { c.translate(bmp.width.toFloat(), bmp.height.toFloat()); c.rotate(180f) }
+            270 -> { c.translate(0f, bmp.height.toFloat()); c.rotate(270f) }
+        }
+        val size = uw * 0.028f
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xE6FFFFFF.toInt(); textSize = size; textAlign = android.graphics.Paint.Align.RIGHT
+            typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+            setShadowLayer(size * 0.15f, 0f, size * 0.05f, 0x99000000.toInt())
+        }
+        c.drawText(text, uw - size * 0.9f, uh - size * 0.9f, p)
+        val bos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(70, 100), bos)
+        bmp.recycle()
+        return bos.toByteArray()
     }
 
     fun read(bytes: ByteArray) = ExifInterface(ByteArrayInputStream(bytes))

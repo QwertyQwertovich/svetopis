@@ -28,25 +28,25 @@ class SettingsActivity : Activity() {
 
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(Chip(this, "←").apply { textSize = 18f; setOnClickListener { finish() } })
-        top.addView(TextView(this).apply { text = "Настройки"; setTextColor(Color.WHITE); textSize = 24f; setPadding(dpi(14f), 0, 0, 0) })
+        top.addView(TextView(this).apply { text = getString(R.string.settings); setTextColor(Color.WHITE); textSize = 24f; setPadding(dpi(14f), 0, 0, 0) })
         col.addView(top)
 
-        col.addView(header("Профили"))
-        col.addView(note("Галочка — профиль показан на главном экране. Снятые галочки просто прячут профиль, он не удаляется. Стрелки меняют порядок."))
+        col.addView(header(getString(R.string.s_profiles)))
+        col.addView(note(getString(R.string.s_profiles_hint)))
         profBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(profBox)
-        col.addView(Chip(this, "＋ Новый профиль").apply {
+        col.addView(Chip(this, getString(R.string.s_new_profile)).apply {
             accent = 0xFF5CE07A.toInt(); on = true
             setOnClickListener { startActivity(Intent(this@SettingsActivity, ProfileEditorActivity::class.java).putExtra("index", -1)) }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(8f) })
 
         col.addView(header("JPEG"))
         val qLabel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15f }
-        fun qText() { qLabel.text = "Качество сжатия: ${settings.jpegQuality}" + when {
-            settings.jpegQuality >= 98 -> " (почти без потерь, большие файлы)"
-            settings.jpegQuality >= 90 -> " (высокое)"
-            settings.jpegQuality >= 80 -> " (среднее)"
-            else -> " (маленькие файлы)"
+        fun qText() { qLabel.text = getString(R.string.s_quality_fmt, settings.jpegQuality) + when {
+            settings.jpegQuality >= 98 -> getString(R.string.q_lossless)
+            settings.jpegQuality >= 90 -> getString(R.string.q_high)
+            settings.jpegQuality >= 80 -> getString(R.string.q_mid)
+            else -> getString(R.string.q_small)
         } }
         qText()
         col.addView(qLabel)
@@ -58,38 +58,76 @@ class SettingsActivity : Activity() {
                 override fun onStopTrackingTouch(s: SeekBar) {}
             })
         })
-        col.addView(sub("Шумоподавление"))
-        col.addView(choice(listOf("Выкл", "Быстрое", "Сильное"), settings.noise) { settings.noise = it })
-        col.addView(note("«Выкл» оставляет зерно, но сохраняет мелкие детали; «Сильное» даёт гладкую картинку и может замыливать текстуры."))
-        col.addView(sub("Резкость"))
-        col.addView(choice(listOf("Выкл", "Обычная", "Высокая"), settings.sharp) { settings.sharp = it })
-        col.addView(sub("Максимальный размер файла JPG"))
+        col.addView(sub(getString(R.string.s_nr)))
+        col.addView(choice(listOf(getString(R.string.off), getString(R.string.nr_fast), getString(R.string.nr_strong)), settings.noise) { settings.noise = it })
+        col.addView(note(getString(R.string.s_nr_hint)))
+        col.addView(sub(getString(R.string.s_sharp)))
+        col.addView(choice(listOf(getString(R.string.off), getString(R.string.sharp_normal), getString(R.string.sharp_high)), settings.sharp) { settings.sharp = it })
+        col.addView(sub(getString(R.string.s_maxsize)))
         val sizes = listOf(0, 10, 5, 3, 2, 1)
-        col.addView(choice(sizes.map { if (it == 0) "Без огранич." else "$it МБ" }, sizes.indexOf(settings.maxJpegMb).coerceAtLeast(0)) {
+        col.addView(choice(sizes.map { if (it == 0) getString(R.string.no_limit) else getString(R.string.mb_int, it) }, sizes.indexOf(settings.maxJpegMb).coerceAtLeast(0)) {
             settings.maxJpegMb = sizes[it]
         })
-        col.addView(note("Если снимок больше лимита, он пересжимается: сначала снижается качество, потом при необходимости разрешение. EXIF и геометка сохраняются."))
-        col.addView(note("Эти настройки влияют только на JPG. RAW всегда сохраняется без обработки, его размер (~24 МБ) уменьшить нельзя."))
+        col.addView(note(getString(R.string.s_maxsize_hint)))
+        col.addView(note(getString(R.string.s_jpg_only_hint)))
 
         col.addView(header("RAW (DNG)"))
-        col.addView(switch("Исправлять цвет Nubia", settings.fixRaw) { settings.fixRaw = it })
-        col.addView(note("Прошивка записывает в DNG ошибочную калибровку (тег CameraCalibration1 = баланс белого), из-за чего ползунок температуры в Lightroom работает криво. С этой галочкой тег сразу пишется правильным — профиль «Nubia NX725J (fixed)» для новых снимков больше не нужен, но и не мешает."))
+        col.addView(switch(getString(R.string.s_fixraw), settings.fixRaw) { settings.fixRaw = it })
+        col.addView(note(getString(R.string.s_fixraw_hint)))
 
-        col.addView(header("Прочее"))
-        col.addView(switch("Звук затвора", settings.sound) { settings.sound = it })
-        col.addView(switch("Сохранять геопозицию", settings.geo) {
+        col.addView(header(getString(R.string.s_video)))
+        col.addView(choice(listOf(getString(R.string.vq_4k), getString(R.string.vq_1080_60), getString(R.string.vq_1080_30)), settings.videoQuality) { settings.videoQuality = it })
+        col.addView(note(getString(R.string.s_video_hint)))
+
+        col.addView(header(getString(R.string.s_author)))
+        col.addView(EditText(this).apply {
+            setText(settings.author); hint = getString(R.string.author_hint); setTextColor(Color.WHITE); setHintTextColor(0xFF777777.toInt())
+            setSingleLine(); textSize = 16f
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(e: android.text.Editable?) { settings.author = e.toString() }
+                override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+                override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            })
+        })
+        col.addView(note(getString(R.string.s_author_hint)))
+        col.addView(switch(getString(R.string.s_watermark), settings.watermark) { settings.watermark = it })
+        col.addView(note(getString(R.string.s_watermark_hint)))
+
+        col.addView(header(getString(R.string.s_other)))
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            col.addView(sub(getString(R.string.s_language)))
+            val tags = listOf("", "en", "ru", "uk", "de", "fr", "es", "it", "pt", "pl", "tr", "zh", "ja")
+            val names = listOf(getString(R.string.lang_system), "English", "Русский", "Українська", "Deutsch", "Français", "Español",
+                "Italiano", "Português", "Polski", "Türkçe", "中文", "日本語")
+            val lm = getSystemService(android.app.LocaleManager::class.java)
+            val cur = lm.applicationLocales.toLanguageTags().substringBefore('-')
+            col.addView(choice(names, tags.indexOf(cur).coerceAtLeast(0)) { i ->
+                lm.applicationLocales = if (i == 0) android.os.LocaleList.getEmptyLocaleList() else android.os.LocaleList.forLanguageTags(tags[i])
+            })
+        }
+        col.addView(switch(getString(R.string.s_sound), settings.sound) { settings.sound = it })
+        col.addView(switch(getString(R.string.s_geo), settings.geo) {
             settings.geo = it
             if (it && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED)
                 requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION), 2)
         })
-        col.addView(note("Координаты записываются в JPG и DNG; в галерее видно место съёмки."))
+        col.addView(note(getString(R.string.s_geo_hint)))
 
-        col.addView(header("Обновления"))
-        col.addView(note("Установлена версия ${Updater.currentVersion(this)}. Новые версии берутся из github.com/${Updater.REPO}."))
-        col.addView(switch("Проверять при запуске", settings.autoUpdate) { settings.autoUpdate = it })
-        col.addView(Chip(this, "Проверить обновления").apply { setOnClickListener { Updater.check(this@SettingsActivity, false) } },
+        col.addView(header(getString(R.string.s_updates)))
+        col.addView(note(getString(R.string.s_updates_hint, Updater.currentVersion(this), Updater.REPO)))
+        col.addView(switch(getString(R.string.s_autoupdate), settings.autoUpdate) { settings.autoUpdate = it })
+        col.addView(Chip(this, getString(R.string.s_check)).apply { setOnClickListener { Updater.check(this@SettingsActivity, false) } },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(6f) })
-        col.addView(note("Снимки сохраняются в память телефона: ${AppSettings.FOLDER} (видны в любой галерее). Галерея этого приложения — тап по миниатюре слева от кнопки спуска."))
+        col.addView(note(getString(R.string.s_folder_hint, AppSettings.FOLDER)))
+
+        col.addView(header(getString(R.string.s_about)))
+        col.addView(TextView(this).apply {
+            text = getString(R.string.about_text, Updater.currentVersion(this@SettingsActivity))
+            setTextColor(Color.WHITE); textSize = 15f; setPadding(0, dpi(4f), 0, dpi(6f))
+        })
+        col.addView(Chip(this, "github.com/${Updater.REPO}").apply {
+            setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${Updater.REPO}"))) }
+        }, LinearLayout.LayoutParams(-1, -2))
 
         setContentView(scroll)
     }
@@ -112,7 +150,7 @@ class SettingsActivity : Activity() {
                 setOnCheckedChangeListener { v, on ->
                     if (!on && list.count { it.visible } <= 1) {
                         v.isChecked = true
-                        Toast.makeText(this@SettingsActivity, "Хотя бы один профиль должен быть виден", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@SettingsActivity, getString(R.string.one_visible), Toast.LENGTH_SHORT).show()
                         return@setOnCheckedChangeListener
                     }
                     p.visible = on; save()
