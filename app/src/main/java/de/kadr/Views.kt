@@ -285,6 +285,7 @@ class Chip(ctx: Context, text: String) : android.widget.TextView(ctx) {
     var longPress = false; set(v) { field = v; invalidate() }
     private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val markPath = Path()
+    init { refresh() } // after the fields above: bgAlpha must already be 255
 
     fun refresh() {
         val d = android.graphics.drawable.GradientDrawable()

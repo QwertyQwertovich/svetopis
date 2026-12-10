@@ -220,7 +220,10 @@ class MainActivity : Activity() {
         uiRot = deviceRot
         val all = rotating + (0 until profileRow.childCount).map { profileRow.getChildAt(it) }
         for (v in all) {
-            var from = v.rotation % 360; var to = target
+            // only square-ish views turn; text chips would be clipped
+            val w = v.width; val h = v.height
+            val square = (w > 0 && h > 0 && maxOf(w, h).toFloat() / minOf(w, h) < 1.35f) || v === hist || v === countdown
+            var from = v.rotation % 360; var to = if (square) target else 0f
             while (to - from > 180) to -= 360
             while (to - from < -180) to += 360
             v.rotation = from
@@ -453,6 +456,7 @@ class MainActivity : Activity() {
 
         root.addView(ctl, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        root.post { applyUiRotation() }
 
         gridChip.on = prefs.getBoolean("grid", true); overlay.grid = gridChip.on
         histChip.on = prefs.getBoolean("hist", true); hist.visibility = if (histChip.on) View.VISIBLE else View.GONE
@@ -850,6 +854,7 @@ class MainActivity : Activity() {
         texture.layoutParams = if (on) FrameLayout.LayoutParams(h * 9 / 16, -1, Gravity.CENTER_HORIZONTAL) else FrameLayout.LayoutParams(-1, -1)
         (shutterBtn.background as GradientDrawable).setColor(if (on) 0xFFE53935.toInt() else Color.WHITE)
         refreshChips()
+        shutterBtn.post { applyUiRotation() } // chips that just appeared need their size first
         openCamera()
     }
 
