@@ -24,7 +24,8 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
     private val noiseS: Double; private val noiseO: Double
 
     private val acc = FloatArray(w * h)
-    private val cnt = ByteArray(qw * qh)
+    /** summed weights per 2x2 cell (the reference counts 1) */
+    private val cnt = FloatArray(qw * qh)
     private val frame = ShortArray(w * h)
     private var refPyr: Array<IntArray>? = null
     private val pyrW = IntArray(LEVELS); private val pyrH = IntArray(LEVELS)
@@ -33,7 +34,7 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
     var usedShort = 0; private set
     private val refMax = ShortArray(qw * qh)
     private var accS: FloatArray? = null
-    private val cntS = ByteArray(qw * qh)
+    private val cntS = FloatArray(qw * qh)
 
     init {
         val dyn = ref.get(CaptureResult.SENSOR_DYNAMIC_BLACK_LEVEL)
@@ -127,7 +128,7 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
                 refMax[qy * qw + qx] = max(max(frame[o].toInt() and 0xFFFF, frame[o + 1].toInt() and 0xFFFF),
                     max(frame[o + w].toInt() and 0xFFFF, frame[o + w + 1].toInt() and 0xFFFF)).toShort()
             }
-            cnt.fill(1); used = 1
+            cnt.fill(1f); used = 1
             return
         }
         val (fx, fy) = flowFor(ref, pyr)
@@ -144,13 +145,14 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
             val xn = (max(a, 0f) / 4f / range).toDouble()
             val v = 8.0 * (noiseS * xn + noiseO) * range * range
             val d = (a - lum).toDouble()
-            if (d * d > 12.0 * v + 64.0) return@forEachSample
-            val cc = cnt[qy * qw + qx]
-            if (cc >= 120) return@forEachSample
-            cnt[qy * qw + qx] = (cc + 1).toByte()
-            taken++
+            // soft weight: 1 when the cell agrees with the reference within its noise, falling off with the mismatch
+            val c2 = 4.0 * v + 64.0
+            val wt = (c2 / (c2 + d * d * d * d / c2)).toFloat()
+            if (wt < 0.02f) return@forEachSample
+            cnt[qy * qw + qx] += wt
+            if (wt > 0.5f) taken++
             val o = 2 * qy * w + 2 * qx
-            acc[o] += ch[0]; acc[o + 1] += ch[1]; acc[o + w] += ch[2]; acc[o + w + 1] += ch[3]
+            acc[o] += ch[0] * wt; acc[o + 1] += ch[1] * wt; acc[o + w] += ch[2] * wt; acc[o + w + 1] += ch[3] * wt
         }
         if (taken > qw.toLong() * qh / 4) used++
     }
@@ -181,20 +183,20 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
                 val raw = frame[(2 * Y + (c shr 1)) * w + 2 * X + (c and 1)].toInt() and 0xFFFF
                 ch[c] = if (raw >= white - 2) range * headroom else (raw - black[c]) * gain; lum += ch[c]
             }
-            if (rm < clip) {                                    // reference still valid there: refuse what moved
+            var wt = 1f
+            if (rm < clip) {                                    // reference still valid there: weigh down what moved
                 val a = q0[qy * qw + qx] - bSum
                 val xn = (max(a, 0f) / 4f / range).toDouble()
                 val v = 8.0 * (noiseS * xn + noiseO) * range * range * gain * gain
                 val d = (a - lum).toDouble()
-                if (d * d > 12.0 * v + 64.0) return@forEachSample
+                val c2 = 4.0 * v + 64.0
+                wt = (c2 / (c2 + d * d * d * d / c2)).toFloat()
+                if (wt < 0.02f) return@forEachSample
             }
-            val i = qy * qw + qx
-            val cc = cntS[i]
-            if (cc >= 120) return@forEachSample
-            cntS[i] = (cc + 1).toByte()
+            cntS[qy * qw + qx] += wt
             taken++
             val o = 2 * qy * w + 2 * qx
-            accS[o] += ch[0]; accS[o + 1] += ch[1]; accS[o + w] += ch[2]; accS[o + w + 1] += ch[3]
+            accS[o] += ch[0] * wt; accS[o + 1] += ch[1] * wt; accS[o + w] += ch[2] * wt; accS[o + w + 1] += ch[3] * wt
         }
         if (taken > 0) usedShort++
     }
@@ -275,14 +277,14 @@ class Stacker(chars: CameraCharacteristics, ref: CaptureResult, private val w: I
         for (y in 0 until h) for (x in 0 until w) {
             val i = y * w + x
             val q = (y / 2) * qw + x / 2
-            var v = acc[i] / cnt[q].toInt()
+            var v = acc[i] / cnt[q]
             val rm = (refMax[q].toInt() and 0xFFFF) - b0
-            val cs = cntS[q].toInt()
-            if (headroom > 1f && (cs == 0 || s == null) && rm >= 0.95f * range) {
+            val cs = cntS[q]
+            if (headroom > 1f && (cs < 0.05f || s == null) && rm >= 0.95f * range) {
                 // clipped and nothing shorter to take it from: keep it at the top, not at the old white mid-scale
                 v = range * headroom
             } else if (s != null) {
-                if (cs > 0) {
+                if (cs >= 0.05f) {
                     // 0 below 70 % of white in the reference, 1 from 95 % on
                     val t = ((rm - 0.7f * range) / (0.25f * range)).coerceIn(0f, 1f)
                     val wS = t * t * (3 - 2 * t)

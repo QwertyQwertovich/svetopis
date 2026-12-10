@@ -852,6 +852,19 @@ class MainActivity : Activity() {
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
 
+    /** typical angular speed of the hand over the last 0.6 s (rad/s), null without gyro */
+    private fun handRate(): Double? = synchronized(gyT) {
+        val now = gyT[(gyN - 1 + gyT.size) % gyT.size]
+        if (gyN < 20) return null
+        var s2 = 0.0; var n = 0
+        for (k in 0 until min(gyN, gyT.size)) {
+            val i = (gyN - 1 - k + gyT.size * 2) % gyT.size
+            if (gyT[i] < now - 600_000_000L) break
+            s2 += gyW[i].toDouble() * gyW[i]; n++
+        }
+        if (n < 10) null else sqrt(s2 / n)
+    }
+
     /** radians turned between two timestamps; null when the gyro has no samples there */
     private fun shakeBetween(t0: Long, t1: Long): Double? = synchronized(gyT) {
         var sum = 0.0; var n = 0
@@ -1060,7 +1073,7 @@ class MainActivity : Activity() {
         if (!prefs.getBoolean("stackHdr", true) || hdrStops == 0) return this
         // the plan's own frames may be darker or brighter than the shot the meter assumed
         val stops = hdrStops
-        val ns = min(max(2, n / 3), STACK_MAX - n).coerceAtLeast(0)
+        val ns = min(max(2, n / 4), STACK_MAX - n).coerceAtLeast(0)
         return if (ns == 0) this else copy(nShort = ns, gain = (1 shl stops).toFloat())
     }
 
@@ -1068,12 +1081,19 @@ class MainActivity : Activity() {
     private fun stackPlan(): StackPlan? {
         val m = cam.module
         val t = shot.t; val iso = shot.iso
-        val eq = (m.eqFocal * cam.userZoom).coerceAtLeast(10f)
-        val safe = (1.5 / eq).coerceIn(1 / 60.0, 1 / 20.0)
+        val zoom = if (zoomAllowed()) cam.userZoom else 1f
+        val eq = (m.eqFocal * zoom).coerceAtLeast(10f)
+        // frame length from the hand's own shake: blur within ~1.2 px; OIS takes a good part of it
+        val rate = handRate()
+        val pixAngle = 34.6 / eq / m.activeArray.width()
+        val ois = m.chars.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+            ?.contains(android.hardware.camera2.CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true && prefs.getBoolean("ois", true)
+        val safe = if (rate != null) (1.2 * pixAngle * (if (ois) 3.0 else 1.0) / max(rate, 0.003)).coerceIn(1 / 125.0, 1 / 8.0)
+            else (1.5 / eq).coerceIn(1 / 60.0, 1 / 20.0)
         val setN = prefs.getInt("stackN", 0); val setT = prefs.getFloat("stackT", 0f).toDouble()
         if (setN == 0 && setT == 0.0 && t <= safe * 1.25) return null
         val tf0 = if (setT > 0) setT else min(safe, t / max(setN, 1))
-        val n = if (setN > 0) setN else ceil(t / tf0).toInt().coerceIn(2, STACK_MAX - 4) // room for HDR frames
+        val n = if (setN > 0) setN else ceil(t / tf0).toInt().coerceIn(2, STACK_MAX - 8) // room for HDR frames
         val tf = if (setT > 0) setT else min(tf0, t / n).coerceAtLeast(m.tMin)
         // every frame as bright as the wanted shot through real (analog) ISO: pushing low-ISO frames
         // later by BaselineExposure lifts their read noise and the shadows get dirty
@@ -1098,7 +1118,7 @@ class MainActivity : Activity() {
                 post { chips.getOrNull(sel)?.let { c -> smoothScrollTo(max(0, c.left - dpi(20f)), 0) } }
             })
         }
-        val ns = listOf(0, 4, 6, 8, 12, 16)
+        val ns = listOf(0, 4, 8, 12, 16, 24, 32)
         val ts = listOf(0.0, 1 / 10.0, 1 / 15.0, 1 / 20.0, 1 / 30.0, 1 / 60.0, 1 / 125.0)
         val auto = getString(R.string.auto)
         row(getString(R.string.stack_frames), ns.map { if (it == 0) auto else "$it" }, ns.indexOf(prefs.getInt("stackN", 0)).coerceAtLeast(0)) {
