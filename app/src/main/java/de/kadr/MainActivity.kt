@@ -1108,10 +1108,12 @@ class MainActivity : Activity() {
         val pixAngle = 34.6 / eq / m.activeArray.width()
         val ois = m.chars.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
             ?.contains(android.hardware.camera2.CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true && prefs.getBoolean("ois", true)
-        val sharpT = if (rate != null) (2.0 * pixAngle * (if (ois) 3.0 else 1.0) / max(rate, 0.003)).coerceIn(1 / 125.0, 1 / 8.0)
+        val sharpT = if (rate != null) (2.0 * pixAngle * (if (ois) 3.0 else 1.0) / max(rate, 0.003)).coerceIn(1 / 60.0, 1 / 8.0)
             else (1.5 / eq).coerceIn(1 / 60.0, 1 / 20.0)
-        // light matters too: with few frames allowed, rather a little more blur than a lot more noise (up to 2x)
-        val safe = min(max(sharpT, t / (STACK_MAX - 8)), sharpT * 2).coerceAtMost(1 / 4.0)
+        // a frame must reach its brightness within the sensor's own ISO: shorter ones get pushed digitally and
+        // turn noisy. Noise costs more than a little blur, so the sharp length may be stretched up to 4x for that.
+        val brightT = t * iso / m.isoRange.upper
+        val safe = max(sharpT, min(brightT, sharpT * 4)).coerceAtMost(1 / 4.0)
         val setN = prefs.getInt("stackN", 0); val setT = prefs.getFloat("stackT", 0f).toDouble()
         if (setN == 0 && setT == 0.0 && t <= safe * 1.25) return null
         val tf0 = if (setT > 0) setT else min(safe, t / max(setN, 1))
