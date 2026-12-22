@@ -234,4 +234,10 @@
     <string name="stack_auto_max">Otomatik: en fazla kare</string>
     <string name="stack_custom_hint">Kare 2–100 ya da 1/20 veya 0.5 gibi enstantane</string>
     <string name="stack_all">Gerektiği kadar</string>
+    <string name="photo_video">Fotoğraf modundan çıkmadan video çek</string>
+    <string name="rec_no_switch">Lensi değiştirmek için videoyu durdur</string>
+    <string name="stab_lens">Lens sabitleyici</string>
+    <string name="stab_lens_soft">Lens + kısa kare birleştirme</string>
+    <string name="stab_soft_hint">Elde uzun enstantane kısa kareler olarak çekilip birleştirilir. Tripodda tek gerçek pozlama yapılır.</string>
+    <string name="cam_info">Kamera bilgisi</string>
 </resources>

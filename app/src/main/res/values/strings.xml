@@ -234,4 +234,10 @@
     <string name="stack_auto_max">Auto mode: at most frames</string>
     <string name="stack_custom_hint">Frames 2–100, or a shutter like 1/20 or 0.5</string>
     <string name="stack_all">As many as the shutter needs</string>
+    <string name="photo_video">Record video without leaving photo mode</string>
+    <string name="rec_no_switch">Stop the video to change the lens</string>
+    <string name="stab_lens">Lens stabiliser</string>
+    <string name="stab_lens_soft">Lens + merging short frames</string>
+    <string name="stab_soft_hint">A long handheld shutter is taken as a series of short frames and merged. On a tripod one real exposure is made.</string>
+    <string name="cam_info">Camera info</string>
 </resources>

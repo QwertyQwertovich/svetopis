@@ -234,4 +234,10 @@
     <string name="stack_auto_max">Авто: не больше кадров</string>
     <string name="stack_custom_hint">Кадров 2–100 или выдержка вида 1/20 либо 0.5</string>
     <string name="stack_all">Сколько нужно выдержке</string>
+    <string name="photo_video">Снимать видео, не выходя из фото</string>
+    <string name="rec_no_switch">Останови видео, чтобы сменить модуль</string>
+    <string name="stab_lens">Стабилизатор объектива</string>
+    <string name="stab_lens_soft">Объектив + склейка коротких кадров</string>
+    <string name="stab_soft_hint">Длинная выдержка с рук снимается серией коротких кадров и склеивается. На штативе делается одна настоящая выдержка.</string>
+    <string name="cam_info">О камере телефона</string>
 </resources>

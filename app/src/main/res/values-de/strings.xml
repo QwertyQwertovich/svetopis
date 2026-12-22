@@ -234,4 +234,10 @@
     <string name="stack_auto_max">Auto: höchstens Bilder</string>
     <string name="stack_custom_hint">Bilder 2–100 oder Belichtung wie 1/20 bzw. 0.5</string>
     <string name="stack_all">So viele wie nötig</string>
+    <string name="photo_video">Video aufnehmen, ohne den Fotomodus zu verlassen</string>
+    <string name="rec_no_switch">Video stoppen, um das Objektiv zu wechseln</string>
+    <string name="stab_lens">Objektiv-Stabilisator</string>
+    <string name="stab_lens_soft">Objektiv + kurze Bilder vereinen</string>
+    <string name="stab_soft_hint">Lange Belichtungen aus der Hand werden als Serie kurzer Bilder aufgenommen und vereint. Auf dem Stativ wird einmal echt belichtet.</string>
+    <string name="cam_info">Kamera-Info</string>
 </resources>

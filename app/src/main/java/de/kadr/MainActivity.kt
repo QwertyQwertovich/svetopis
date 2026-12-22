@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private var zoomFromDial = false
     private lateinit var zoomHome: LinearLayout
     private lateinit var profChip: Chip
+    private lateinit var recBtn: View
     private lateinit var stackChip: Chip
     private val fmtChips = HashMap<Fmt, Chip>()
     private lateinit var gridChip: Chip; private lateinit var histChip: Chip; private lateinit var levelChip: Chip
@@ -123,7 +124,14 @@ class MainActivity : Activity() {
         cam.onOpened = { m -> opened = true; onModuleOpened(m) }
         cam.onError = { msg -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
         cam.onFocusState = { st -> onAf(st) }
-        cam.onShutter = { if (settings.sound) sound.play(MediaActionSound.SHUTTER_CLICK); overlay.flash() }
+        cam.onRecState = { on -> onRecState(on) }
+        overlay.busyProgress = {
+            val st = cam.stackTotal
+            // a stack fills by frames taken, then spins while it is merged; a long exposure fills by time
+            if (st > 0) { val got = cam.seriesCount.get(); if (got >= st) -1f else got.toFloat() / st } else cam.exposureProgress()
+        }
+        // no click into the sound of a running video
+        cam.onShutter = { if (settings.sound && !cam.recording) sound.play(MediaActionSound.SHUTTER_CLICK); overlay.flash() }
         cam.thumbProvider = { if (texture.isAvailable) texture.getBitmap(192, 256) else null }
         cam.onSaved = { uri, raw, bytes -> onSaved(uri, raw, bytes) }
         cam.shakeOf = { a, b -> shakeBetween(a, b) }
@@ -409,13 +417,19 @@ class MainActivity : Activity() {
             cam.videoQuality = settings.videoQuality
             refreshChips(); openCamera()
         } }
-        stabChip = Chip(this, getString(R.string.stab_short)).apply { setOnClickListener {
-            if (cam.recording) return@setOnClickListener
-            val key = if (videoMode) "stab" else "ois"
-            prefs.edit().putBoolean(key, !prefs.getBoolean(key, true)).apply()
-            cam.videoStab = prefs.getBoolean("stab", true); cam.photoOis = prefs.getBoolean("ois", true)
-            cam.refresh(); refreshChips()
-        } }
+        stabChip = Chip(this, getString(R.string.stab_short)).apply {
+            setOnClickListener {
+                if (cam.recording) return@setOnClickListener
+                val key = if (videoMode) "stab" else "ois"
+                prefs.edit().putBoolean(key, !prefs.getBoolean(key, true)).apply()
+                cam.videoStab = prefs.getBoolean("stab", true); cam.photoOis = prefs.getBoolean("ois", true)
+                refreshChips()
+                // the phone takes video stabilisation when the session is made, a later request may be ignored
+                if (videoMode) openCamera() else cam.refresh()
+            }
+            longPress = true
+            setOnLongClickListener { if (!videoMode && !cam.recording) askStab(); true }
+        }
         stackChip = Chip(this, getString(R.string.stack_short)).apply {
             setOnClickListener {
                 val on = !prefs.getBoolean("stack", false)
@@ -521,6 +535,13 @@ class MainActivity : Activity() {
         setupShutter()
         bottom.addView(shutterBtn, FrameLayout.LayoutParams(dpi(76f), dpi(76f), Gravity.CENTER))
         val edit = Chip(this, "⚙").apply { textSize = 20f; setPadding(0, 0, 0, 0); setOnClickListener { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) } }
+        recBtn = View(this).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFE53935.toInt()); setStroke(dpi(3f), 0xFF777777.toInt()) }
+            contentDescription = getString(R.string.photo_video)
+            setOnClickListener { togglePhotoVideo() }
+        }
+        // between the thumbnail and the shutter
+        bottom.addView(recBtn, FrameLayout.LayoutParams(dpi(38f), dpi(38f), Gravity.CENTER).apply { rightMargin = dpi(69f) })
         modeChip = Chip(this, "").apply { textSize = 20f; setPadding(0, 0, 0, 0); setOnClickListener { setVideoMode(!videoMode) } }
         val rightRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         rightRow.addView(modeChip, LinearLayout.LayoutParams(dpi(52f), dpi(52f)).apply { rightMargin = dpi(10f) })
@@ -674,6 +695,8 @@ class MainActivity : Activity() {
         stabChip.visibility = View.VISIBLE
         vqChip.text = when (settings.videoQuality) { 0 -> "4K\n30"; 1 -> if (cam.module.has60) "1080\n60" else "1080\n30"; else -> "1080\n30" }
         stabChip.on = prefs.getBoolean(if (videoMode) "stab" else "ois", true)
+        stabChip.longPress = !videoMode
+        recBtn.visibility = if (videoMode) View.GONE else View.VISIBLE
         micChip.on = prefs.getBoolean("mic", true)
         meterChip.visibility = if (videoMode) View.GONE else View.VISIBLE
         profChip.visibility = if (videoMode) View.GONE else View.VISIBLE
@@ -697,6 +720,7 @@ class MainActivity : Activity() {
 
     private fun switchModule(i: Int) {
         if (i == moduleIdx || shooting) return
+        if (cam.photoVideo) { Toast.makeText(this, getString(R.string.rec_no_switch), Toast.LENGTH_SHORT).show(); return }
         moduleIdx = i
         prefs.edit().putInt("module", i).apply()
         refreshModules()
@@ -1019,9 +1043,11 @@ class MainActivity : Activity() {
             readout.text = t + q + (v?.let { "   ${Fmt3.shutter(it.t)}  ISO ${Fmt3.iso(it.iso)}" } ?: "") + (if (ev != 0.0) "   EV${Fmt3.ev(ev)}" else "")
             readout.setTextColor(if (cam.recording) 0xFFFF5050.toInt() else Color.WHITE)
             sideReadout.text = readout.text; sideReadout.setTextColor(readout.currentTextColor)
+            overlay.setBusy(cam.busy > 0, null)
             return
         }
         val sb = StringBuilder()
+        if (cam.photoVideo) { val sec = cam.recMs / 1000; sb.append("● %02d:%02d   ".format(sec / 60, sec % 60)) }
         sb.append(Fmt3.shutter(shot.t)).append("   ISO ").append(Fmt3.iso(shot.iso))
         if (ev != 0.0) sb.append("   EV").append(Fmt3.ev(ev))
         if (abs(offStops) >= 0.3) sb.append("   ").append(if (offStops > 0) getString(R.string.dark) + " " else getString(R.string.bright) + " ").append(Fmt3.ev(-offStops))
@@ -1033,7 +1059,7 @@ class MainActivity : Activity() {
         else if (busy > 0) sb.append("   ⏳").append(busy)
         readout.text = sb
         sideReadout.text = sb
-        readout.setTextColor(if (abs(offStops) >= 0.3) 0xFFFF7070.toInt() else Color.WHITE)
+        readout.setTextColor(if (abs(offStops) >= 0.3 || cam.photoVideo) 0xFFFF7070.toInt() else Color.WHITE)
         sideReadout.setTextColor(readout.currentTextColor)
     }
 
@@ -1041,7 +1067,7 @@ class MainActivity : Activity() {
 
     private var pressAt = 0L
     private val holdStart = Runnable {
-        if (timer == 0) {
+        if (timer == 0 && cam.canShootBesideVideo(fmt)) {
             shooting = true
             cam.seriesCount.set(0); cam.startHold(shot, fmt, deviceRot)
             shutterBtn.scaleX = 0.85f; shutterBtn.scaleY = 0.85f
@@ -1087,6 +1113,22 @@ class MainActivity : Activity() {
         } else fire()
     }
 
+    /** Stab on a lens that may not have (or not obey) its own stabiliser: long handheld shots go through the stack */
+    private fun softStab() = prefs.getBoolean("ois", true) && prefs.getBoolean("stabSoft", !IS_NUBIA)
+
+    private fun askStab() {
+        val items = arrayOf(getString(R.string.off), getString(R.string.stab_lens), getString(R.string.stab_lens_soft))
+        val cur = if (!prefs.getBoolean("ois", true)) 0 else if (softStab()) 2 else 1
+        android.app.AlertDialog.Builder(this).setTitle(getString(R.string.stab_short))
+            .setSingleChoiceItems(items, cur) { d, w ->
+                prefs.edit().putBoolean("ois", w > 0).apply()
+                if (w > 0) prefs.edit().putBoolean("stabSoft", w == 2).apply()
+                cam.photoOis = w > 0
+                cam.refresh(); refreshChips(); d.dismiss()
+                if (w == 2) Toast.makeText(this, getString(R.string.stab_soft_hint), Toast.LENGTH_LONG).show()
+            }.show()
+    }
+
     private data class StackPlan(val frame: Shot, val n: Int, val extra: Double, val nShort: Int = 0, val gain: Float = 1f)
 
     /**
@@ -1108,23 +1150,25 @@ class MainActivity : Activity() {
     }
 
     /** frames for a handheld stack, or null when the shutter is short enough for one frame */
-    private fun stackPlan(): StackPlan? {
+    /** [soft]: the stack stands in for a stabiliser, so the Stack menu does not count and a tripod shoots one real frame */
+    private fun stackPlan(soft: Boolean = false): StackPlan? {
         val m = cam.module
         val t = shot.t; val iso = shot.iso
         val zoom = if (zoomAllowed()) cam.userZoom else 1f
         val eq = (m.eqFocal * zoom).coerceAtLeast(10f)
         // frame length from the hand's own shake: blur within ~1.2 px; OIS takes a good part of it
         val rate = handRate()
+        if (soft && rate != null && rate < 0.004) return null
         val pixAngle = 34.6 / eq / m.activeArray.width()
-        val ois = m.chars.get(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
-            ?.contains(android.hardware.camera2.CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true && prefs.getBoolean("ois", true)
+        // elsewhere a listed stabiliser may do nothing for this app: do not lean on it
+        val ois = IS_NUBIA && m.listsOis && prefs.getBoolean("ois", true)
         val sharpT = if (rate != null) (2.0 * pixAngle * (if (ois) 3.0 else 1.0) / max(rate, 0.003)).coerceIn(1 / 60.0, 1 / 8.0)
             else (1.5 / eq).coerceIn(1 / 60.0, 1 / 20.0)
         // a frame must reach its brightness within the sensor's own ISO: shorter ones get pushed digitally and
         // turn noisy. Noise costs more than a little blur, so the sharp length may be stretched up to 4x for that.
         val brightT = t * iso / m.isoRange.upper
         val safe = max(sharpT, min(brightT, sharpT * 4)).coerceAtMost(1 / 4.0)
-        val setN = prefs.getInt("stackN", 0); val setT = prefs.getFloat("stackT", 0f).toDouble()
+        val setN = if (soft) 0 else prefs.getInt("stackN", 0); val setT = if (soft) 0.0 else prefs.getFloat("stackT", 0f).toDouble()
         if (setN == 0 && setT == 0.0 && t <= safe * 1.25) return null
         val tf0 = if (setT > 0) setT else min(safe, t / max(setN, 1))
         val autoMax = prefs.getInt("stackAutoMax", 24)
@@ -1135,7 +1179,7 @@ class MainActivity : Activity() {
         var isoF = t * iso / tf
         isoF = isoF.coerceIn(m.isoMin, m.isoRange.upper.toDouble())
         val extra = log2(t * iso / (tf * isoF)).coerceAtLeast(0.0)
-        return StackPlan(Shot(tf, isoF), n, extra).withHdr()
+        return StackPlan(Shot(tf, isoF), n, extra).let { if (soft) it else it.withHdr() }
     }
 
     private fun askStack() {
@@ -1200,7 +1244,10 @@ class MainActivity : Activity() {
     }
 
     private fun fire() {
-        if (!prefs.getBoolean("bkt", false) && prefs.getBoolean("stack", false) && cam.rawAvailable) stackPlan()?.let { p ->
+        val asked = prefs.getBoolean("stack", false)
+        // the merge works on the whole RAW frame: no stand-in for zoomed shots or bursts
+        val soft = !asked && softStab() && prof.burst <= 1 && (cam.userZoom < 1.05f || fmt == Fmt.RAW)
+        if (!prefs.getBoolean("bkt", false) && (asked || soft) && cam.rawAvailable) stackPlan(soft)?.let { p ->
             Toast.makeText(this, getString(R.string.stack_hold, p.n + p.nShort) + if (p.nShort > 0) " · HDR" else "", Toast.LENGTH_SHORT).show()
             cam.captureStack(p.frame, p.n, p.extra, fmt, deviceRot, p.nShort, p.gain, prefs.getInt("stackDn", Denoise.COLOUR))
             return
@@ -1238,6 +1285,25 @@ class MainActivity : Activity() {
     }
 
     private val recTick = object : Runnable { override fun run() { if (cam.recording) { updateReadout(); ui.postDelayed(this, 500) } } }
+
+    private fun togglePhotoVideo() {
+        if (videoMode || shooting) return
+        if (cam.photoVideo) { cam.stopRecording(); return }
+        if (cam.busy > 0 || !opened) return
+        val may = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val mic = prefs.getBoolean("mic", true)
+        if (mic && !may) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 3); return }
+        cam.startPhotoVideo(deviceRot, mic, settings.author.takeIf { it.isNotBlank() },
+            fmt != Fmt.JPEG || prefs.getBoolean("stack", false) || softStab())
+    }
+
+    private fun onRecState(on: Boolean) {
+        if (videoMode) return
+        (recBtn.background as GradientDrawable).apply {
+            if (on) { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(9f) } else shape = GradientDrawable.OVAL
+        }
+        updateReadout()
+    }
 
     private fun toggleRecording() {
         if (cam.recording) {

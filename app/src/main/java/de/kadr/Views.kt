@@ -31,6 +31,8 @@ class OverlayView(ctx: Context) : View(ctx) {
     private var busy = false
     private var busyText: String? = null
     private var busySince = 0L
+    /** 0..1 fills the ring instead of spinning it, with the percent inside when there is no other text; -1 spins */
+    var busyProgress: () -> Float = { -1f }
     fun setBusy(on: Boolean, text: String?) {
         if (on && !busy) busySince = System.currentTimeMillis()
         if (on != busy || text != busyText) { busy = on; busyText = text; invalidate() }
@@ -65,9 +67,13 @@ class OverlayView(ctx: Context) : View(ctx) {
             c.drawCircle(cx, cy, r + sw, ringBg)
             c.drawCircle(cx, cy, r, ringTrack)
             ringRect.set(cx - r, cy - r, cx + r, cy + r)
-            val t = (System.currentTimeMillis() - busySince) % 1100 / 1100f
-            c.drawArc(ringRect, t * 360f - 90f, 100f, false, ringArc)
-            busyText?.let { s ->
+            val done = busyProgress()
+            if (done >= 0f) c.drawArc(ringRect, -90f, done * 360f, false, ringArc)
+            else {
+                val t = (System.currentTimeMillis() - busySince) % 1100 / 1100f
+                c.drawArc(ringRect, t * 360f - 90f, 100f, false, ringArc)
+            }
+            (busyText ?: if (done >= 0f) "${(done * 100).toInt()}%" else null)?.let { s ->
                 ringText.textSize = context.dp(if (s.length > 4) 13f else 15f)
                 c.save(); c.rotate(-uiRotation.toFloat(), cx, cy)
                 c.drawText(s, cx, cy - (ringText.descent() + ringText.ascent()) / 2, ringText)

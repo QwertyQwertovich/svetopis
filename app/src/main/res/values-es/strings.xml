@@ -234,4 +234,10 @@
     <string name="stack_auto_max">Auto: como máximo fotogramas</string>
     <string name="stack_custom_hint">Fotogramas 2–100, o exposición como 1/20 o 0.5</string>
     <string name="stack_all">Los que hagan falta</string>
+    <string name="photo_video">Grabar vídeo sin salir del modo foto</string>
+    <string name="rec_no_switch">Detén el vídeo para cambiar de objetivo</string>
+    <string name="stab_lens">Estabilizador óptico</string>
+    <string name="stab_lens_soft">Óptico + unión de fotogramas cortos</string>
+    <string name="stab_soft_hint">Una exposición larga a pulso se toma como serie de fotogramas cortos y se une. En trípode se hace una sola exposición real.</string>
+    <string name="cam_info">Información de la cámara</string>
 </resources>

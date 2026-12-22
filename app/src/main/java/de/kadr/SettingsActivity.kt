@@ -130,7 +130,27 @@ class SettingsActivity : Activity() {
             setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/${Updater.REPO}"))) }
         }, LinearLayout.LayoutParams(-1, -2))
 
+        col.addView(Chip(this, getString(R.string.cam_info)).apply { setOnClickListener { showCameraInfo() } },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(6f) })
+
         setContentView(scroll)
+    }
+
+    /** what this phone's lenses give to apps: plain text to send along with a bug report */
+    private fun showCameraInfo() {
+        val cam = CameraController(this)
+        val text = runCatching { cam.describe() }.getOrElse { it.toString() }
+        cam.release()
+        val tv = TextView(this).apply {
+            this.text = text; textSize = 12f; typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true)
+            setPadding(dpi(20f), dpi(10f), dpi(20f), 0)
+        }
+        android.app.AlertDialog.Builder(this).setTitle(getString(R.string.cam_info))
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton(getString(R.string.copy)) { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("camera", text))
+            }.setNegativeButton("OK", null).show()
     }
 
     override fun onResume() {

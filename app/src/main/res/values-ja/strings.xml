@@ -234,4 +234,10 @@
     <string name="stack_auto_max">自動：最大枚数</string>
     <string name="stack_custom_hint">枚数 2–100、またはシャッター 1/20・0.5 など</string>
     <string name="stack_all">必要なだけ</string>
+    <string name="photo_video">写真モードのまま動画を撮影</string>
+    <string name="rec_no_switch">レンズを切り替えるには録画を停止してください</string>
+    <string name="stab_lens">レンズ手ブレ補正</string>
+    <string name="stab_lens_soft">レンズ + 短い露光の合成</string>
+    <string name="stab_soft_hint">手持ちの長秒露光は短い露光の連写を合成します。三脚では1回の実際の露光になります。</string>
+    <string name="cam_info">カメラ情報</string>
 </resources>

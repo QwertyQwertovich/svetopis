@@ -234,4 +234,10 @@
     <string name="stack_auto_max">Auto: no máximo quadros</string>
     <string name="stack_custom_hint">Quadros 2–100, ou exposição como 1/20 ou 0.5</string>
     <string name="stack_all">Quantos forem precisos</string>
+    <string name="photo_video">Gravar vídeo sem sair do modo foto</string>
+    <string name="rec_no_switch">Pare o vídeo para trocar de lente</string>
+    <string name="stab_lens">Estabilizador óptico</string>
+    <string name="stab_lens_soft">Óptico + união de quadros curtos</string>
+    <string name="stab_soft_hint">Uma exposição longa à mão é feita como série de quadros curtos e unida. No tripé é feita uma única exposição real.</string>
+    <string name="cam_info">Informações da câmera</string>
 </resources>

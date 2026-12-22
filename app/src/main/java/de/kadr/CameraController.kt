@@ -65,6 +65,11 @@ class Module(
     val zoomMax: Float = (if (Build.VERSION.SDK_INT >= 30) chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper else null) ?: 1f
     /** how far the user can pinch on top of the module's own crop */
     val userZoomMax: Float get() = (zoomMax / zoom).coerceIn(1f, 8f)
+    /** adds to a sensor timestamp to put it on the gyro's clock (some phones stamp frames with uptime) */
+    val tsOffset: Long get() = if (chars.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) 0L
+        else android.os.SystemClock.elapsedRealtimeNanos() - System.nanoTime()
+    val listsOis: Boolean = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+        ?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
     val has60: Boolean = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.any { it.lower <= 60 && it.upper >= 60 } == true
 }
 
@@ -80,10 +85,17 @@ const val REF_POOL = 4
 /** from this shutter on: start after the press settles, click only after the exposure */
 const val LONG_EXPOSURE = 0.25
 
+/** phones whose lens stabiliser is known to answer this app; elsewhere it may be ignored without a word */
+val IS_NUBIA = Build.MANUFACTURER.lowercase(Locale.US).let { it == "nubia" || it == "zte" }
+
 private val NUBIA_EXPOSURE = CaptureRequest.Key("com.nubia.chi.exposuretime", Long::class.java)
 
 class CameraController(private val ctx: Context) {
-    companion object { const val TAG = "Kadr" }
+    companion object {
+        const val TAG = "Kadr"
+        /** what the camera reported for the last still: shown in Settings > Camera info */
+        @Volatile var lastStill = ""
+    }
 
     private val mgr = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val thread = HandlerThread("cam").apply { start() }
@@ -247,30 +259,63 @@ class CameraController(private val ctx: Context) {
         }
     }
 
-    private fun createSession() {
+    // which outputs the running session has
+    private var sessJpeg = false; private var sessRaw = false; private var sessRec = false
+    private var confGen = 0
+    @Volatile private var previewFrames = 0
+
+    /**
+     * (Re)configures the open camera with the preview and the chosen outputs. Session parameters matter for video:
+     * many phones switch their stabilisation on only when it is asked for here, not in the later requests.
+     */
+    private fun configure(jpeg: Boolean, raw: Boolean, rec: Boolean, params: Boolean, probe: Boolean, ok: () -> Unit, fail: () -> Unit) {
         val d = device ?: return
-        val outs = listOfNotNull(previewSurface, jpegReader?.surface, rawReader?.surface, recSurface)
-        @Suppress("DEPRECATION")
-        d.createCaptureSession(outs, object : CameraCaptureSession.StateCallback() {
+        val gen = ++confGen
+        val outs = listOfNotNull(previewSurface, jpegReader?.surface.takeIf { jpeg }, rawReader?.surface.takeIf { raw }, recSurface.takeIf { rec })
+        val cb = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
+                if (gen != confGen) return
                 session = s
+                sessJpeg = jpeg && jpegReader != null; sessRaw = raw && rawReader != null; sessRec = rec && recSurface != null
+                previewFrames = 0; lastAf = -1
                 updatePreview()
-                main.post { onOpened?.invoke(module) }
+                ok()
             }
-            override fun onConfigureFailed(s: CameraCaptureSession) {
-                if (rawReader != null) { // retry without RAW
-                    rawReader?.close(); rawReader = null; createSession()
-                } else if (videoMode && jpegReader != null) { // retry without video snapshots
-                    jpegReader?.close(); jpegReader = null; createSession()
-                } else main.post { onError?.invoke(ctx.getString(R.string.cam_session_fail)) }
-            }
-        }, handler)
+            override fun onConfigureFailed(s: CameraCaptureSession) { if (gen == confGen) fail() }
+        }
+        try {
+            val cfg = android.hardware.camera2.params.SessionConfiguration(
+                android.hardware.camera2.params.SessionConfiguration.SESSION_REGULAR,
+                outs.map { android.hardware.camera2.params.OutputConfiguration(it) }, { r -> handler.post(r) }, cb)
+            if (params) cfg.sessionParameters = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).also { fillCommon(it, previewShot, false) }.build()
+            if (probe && runCatching { d.isSessionConfigurationSupported(cfg) }.getOrDefault(true) == false) { handler.post { if (gen == confGen) fail() }; return }
+            session = null
+            d.createCaptureSession(cfg)
+        } catch (e: Exception) {
+            Log.w(TAG, "configure", e)
+            handler.post { if (gen == confGen) fail() }
+        }
+    }
+
+    private fun createSession(params: Boolean = videoMode) {
+        configure(true, true, videoMode, params, false, ok = { main.post { onOpened?.invoke(module) } }, fail = {
+            if (params) createSession(false)
+            else if (rawReader != null) { // retry without RAW
+                rawReader?.close(); rawReader = null; createSession(false)
+            } else if (videoMode && jpegReader != null) { // retry without video snapshots
+                jpegReader?.close(); jpegReader = null; createSession(false)
+            } else main.post { onError?.invoke(ctx.getString(R.string.cam_session_fail)) }
+        })
     }
 
     fun close() { handler.post { closeInternal() } }
 
     private fun closeInternal() {
+        confGen++; swapGen++
         if (recording) stopRecordingInternal()
+        photoVideo = false; swapping = false; recPaused = false
+        sessJpeg = false; sessRaw = false; sessRec = false
+        notStarted.set(0); expoTotalNs = 0L
         recorder?.release(); recorder = null
         try { session?.close() } catch (_: Exception) {}
         session = null
@@ -301,9 +346,7 @@ class CameraController(private val ctx: Context) {
             if (range != null) c = c.coerceIn(range.lower, range.upper)
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, c)
             b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(videoFps, videoFps))
-            val vs = module.chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
-            if (videoStab && vs != null && vs.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON))
-                b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+            b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, videoStabMode())
         } else {
             b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
             val t = (shot.t * 1e9).toLong().coerceIn(module.tRange.lower, module.tMaxNs)
@@ -330,14 +373,29 @@ class CameraController(private val ctx: Context) {
         if (afMode == CaptureRequest.CONTROL_AF_MODE_OFF) b.set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance)
         afRegion?.let { b.set(CaptureRequest.CONTROL_AF_REGIONS, it) }
         if (Build.VERSION.SDK_INT >= 30) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, (module.zoom * userZoom).coerceIn(1f, max(1f, module.zoomMax)))
-        val ois = module.chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
-        if (ois != null && ois.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON))
+        // off Nubia ask even when the lens does not list it: directly opened lenses often leave it out of the list
+        if (module.listsOis || !IS_NUBIA)
             b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                if (videoMode || photoOis) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+                if (if (videoMode) videoStab || IS_NUBIA else photoOis) CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON else CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+    }
+
+    /** the best video stabilisation the lens lists; preview stabilisation is the newer, stronger kind */
+    private fun videoStabMode(): Int {
+        val vs = module.chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) ?: return CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+        val strong = 2 // CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION, API 33
+        val on = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+        return when {
+            !videoStab -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            !IS_NUBIA && Build.VERSION.SDK_INT >= 33 && vs.contains(strong) -> strong
+            vs.contains(on) -> on
+            Build.VERSION.SDK_INT >= 33 && vs.contains(strong) -> strong
+            else -> CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+        }
     }
 
     private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, res: TotalCaptureResult) {
+            previewFrames++
             res.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { lastFocusDistance = it }
             if (wbKelvin == null) res.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)?.let { lastCcm = it }
             if (videoMode) {
@@ -387,8 +445,9 @@ class CameraController(private val ctx: Context) {
 
     /** Sets what the preview shows. Long shutters are shortened and made up with ISO so the preview stays live. */
     fun setPreviewExposure(target: Shot) {
+        previewTarget = target
         var t = target.t; var iso = target.iso
-        val cap = 1 / 20.0
+        val cap = if (photoVideo) 1 / 30.0 else 1 / 20.0      // a running video needs its 30 frames
         if (t > cap) { iso *= t / cap; t = cap }
         iso = iso.coerceIn(module.isoMin, module.isoMax)
         t = t.coerceIn(module.tMin, module.tMax)
@@ -398,15 +457,17 @@ class CameraController(private val ctx: Context) {
         handler.post { updatePreview() }
     }
 
+    private var previewTarget: Shot? = null
+
     fun setWb(mode: Int) { awb = mode; handler.post { updatePreview() } }
     fun setJpeg(quality: Int, noise: Int, sharp: Int) { jpegQuality = quality; nr = noise; edge = sharp }
 
     private fun updatePreview() {
         val s = session ?: return; val d = device ?: return
         try {
-            val b = d.createCaptureRequest(if (videoMode) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW)
+            val b = d.createCaptureRequest(if (videoMode || sessRec) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW)
             b.addTarget(previewSurface!!)
-            if (recording) recSurface?.let { b.addTarget(it) }
+            if (recording && sessRec && !recPaused) recSurface?.let { b.addTarget(it) }
             fillCommon(b, previewShot, false)
             s.setRepeatingRequest(b.build(), previewCallback, handler)
         } catch (e: Exception) { Log.w(TAG, "preview", e) }
@@ -494,7 +555,32 @@ class CameraController(private val ctx: Context) {
     private var holdFmt = Fmt.JPEG
     private var holdRot = 0
 
-    val busy get() = inFlight.get()
+    val busy get() = inFlight.get() + if (swapping) 1 else 0
+    /** requests handed to the camera whose exposure has not begun */
+    private val notStarted = AtomicInteger(0)
+    // progress of a long exposure (or a run of them)
+    @Volatile private var expoTotalNs = 0L; @Volatile private var expoAskedAt = 0L; @Volatile private var expoStartAt = 0L
+    @Volatile private var expoLeft = 0
+
+    /** 0..1 while a long exposure runs, -1 when there is none */
+    fun exposureProgress(): Float {
+        val total = expoTotalNs
+        if (total == 0L) return -1f
+        val now = android.os.SystemClock.elapsedRealtimeNanos()
+        // some phones report the start only when the exposure is over: then count from the request
+        val from = if (expoStartAt != 0L) expoStartAt else if (now - expoAskedAt > 450_000_000L) expoAskedAt + 200_000_000L else return 0f
+        return ((now - from).toDouble() / total).toFloat().coerceIn(0f, 0.99f)
+    }
+
+    /** call right before handing stills to the camera */
+    private fun announce(list: List<CaptureRequest>) {
+        notStarted.addAndGet(list.size)
+        val sum = list.sumOf { it.get(CaptureRequest.SENSOR_EXPOSURE_TIME) ?: 0L }
+        if (sum >= 400_000_000L) {
+            expoStartAt = 0L; expoAskedAt = android.os.SystemClock.elapsedRealtimeNanos(); expoLeft = list.size; expoTotalNs = sum
+        }
+    }
+    private fun exposed() { if (expoTotalNs != 0L && --expoLeft <= 0) expoTotalNs = 0L }
     /** frames exposed since the last startSeries() */
     val seriesCount = AtomicInteger(0)
 
@@ -546,6 +632,8 @@ class CameraController(private val ctx: Context) {
             val tag = r.tag as? Tag ?: return
             val pp = Pending(tag)
             pending[ts] = pp
+            notStarted.updateAndGet { max(0, it - 1) }
+            if (expoTotalNs != 0L && expoStartAt == 0L) expoStartAt = ts + module.tsOffset
             seriesCount.incrementAndGet()
             if (tag.raw) main.post { pp.thumb = runCatching { sensorThumb(thumbProvider?.invoke()) }.getOrNull() }
             // the click would shake a long exposure: play it when the exposure is over
@@ -553,7 +641,12 @@ class CameraController(private val ctx: Context) {
         }
         private fun isLong(r: CaptureRequest) = (r.get(CaptureRequest.SENSOR_EXPOSURE_TIME) ?: 0L) >= (LONG_EXPOSURE * 1e9).toLong()
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, res: TotalCaptureResult) {
-            (r.tag as? Tag)?.let { t -> if (t.first && isLong(r)) main.post { onShutter?.invoke() } }
+            (r.tag as? Tag)?.let { t ->
+                if (t.first && isLong(r)) main.post { onShutter?.invoke() }
+                if (t.stackN == 0) exposed()
+                val o = when (res.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)) { 0 -> "off"; 1 -> "on"; else -> "not reported" }
+                lastStill = "${module.label}: ${Fmt3.shutter((res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L) / 1e9)}, ISO ${res.get(CaptureResult.SENSOR_SENSITIVITY)}, OIS $o"
+            }
             val ts = res.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
             val p = pending[ts] ?: return
             p.result = res
@@ -566,15 +659,21 @@ class CameraController(private val ctx: Context) {
         }
         override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, f: CaptureFailure) {
             val tag = r.tag as? Tag ?: return
+            notStarted.updateAndGet { max(0, it - 1) }
+            pending.entries.removeAll { it.value.tag === tag }
             if (tag.stackN > 0) { stackReleased(); stackExec.execute { stackFailed++; stackMaybeFinish() }; return }
+            exposed()
             if (tag.raw) inFlight.decrementAndGet()
             if (tag.jpeg) inFlight.decrementAndGet()
             main.post { onError?.invoke(ctx.getString(R.string.shot_failed, f.reason)) }
         }
     }
 
-    fun capture(shot: Shot, fmt: Fmt, count: Int, deviceRot: Int) {
-        handler.post {
+    private fun needRaw(fmt: Fmt) = fmt != Fmt.JPEG && rawReader != null
+    private fun needJpeg(fmt: Fmt) = fmt != Fmt.RAW || rawReader == null
+
+    fun capture(shot: Shot, fmt: Fmt, count: Int, deviceRot: Int) = photoGate(needRaw(fmt), needJpeg(fmt), shot.t * count) {
+        run post@{
             val s = session ?: return@post
             val list = ArrayList<CaptureRequest>()
             for (i in 0 until count) {
@@ -584,11 +683,12 @@ class CameraController(private val ctx: Context) {
                 if (tag.jpeg) inFlight.incrementAndGet()
                 list += req
             }
+            announce(list)
             try {
                 if (list.size == 1) s.capture(list[0], stillCallback, handler)
                 else s.captureBurst(list, stillCallback, handler)
             } catch (e: Exception) {
-                inFlight.set(0)
+                inFlight.set(0); notStarted.set(0); expoTotalNs = 0L
                 main.post { onError?.invoke(ctx.getString(R.string.capture_err, e.message ?: "")) }
             }
         }
@@ -597,6 +697,7 @@ class CameraController(private val ctx: Context) {
     /** Continuous shooting while the button is held. */
     fun startHold(shot: Shot, fmt: Fmt, deviceRot: Int) {
         handler.post {
+            if (!hasOutputs(needRaw(fmt), needJpeg(fmt))) return@post
             holding = true; holdShot = shot; holdFmt = fmt; holdRot = deviceRot
             continueHold(first = true)
         }
@@ -613,6 +714,7 @@ class CameraController(private val ctx: Context) {
         val tag = makeTag(holdFmt, holdRot, first)
         val req = buildStill(holdShot!!, tag, holdRot) ?: return
         inFlight.addAndGet(perShot)
+        notStarted.incrementAndGet()
         try { s.capture(req, stillCallback, handler) } catch (_: Exception) { holding = false }
     }
 
@@ -682,7 +784,8 @@ class CameraController(private val ctx: Context) {
         while (stackQueue.isNotEmpty() && stackOut.get() < STACK_BUF) {
             val r = stackQueue.poll() ?: break
             stackOut.incrementAndGet()
-            try { s.capture(r, stillCallback, handler) } catch (e: Exception) { stackOut.decrementAndGet(); Log.e(TAG, "stack feed", e) }
+            notStarted.incrementAndGet()
+            try { s.capture(r, stillCallback, handler) } catch (e: Exception) { stackOut.decrementAndGet(); notStarted.decrementAndGet(); Log.e(TAG, "stack feed", e) }
         }
     }
 
@@ -693,8 +796,8 @@ class CameraController(private val ctx: Context) {
      * n short RAW frames, aligned and merged into one DNG as they arrive; extraEv = light they lack against the
      * wanted exposure. [nShort] extra frames [shortGain] times darker (HDR, for the highlights); 0 for a plain stack.
      */
-    fun captureStack(frame: Shot, n: Int, extraEv: Double, fmt: Fmt, deviceRot: Int, nShort: Int = 0, shortGain: Float = 1f, denoise: Int = 0) {
-        handler.post {
+    fun captureStack(frame: Shot, n: Int, extraEv: Double, fmt: Fmt, deviceRot: Int, nShort: Int = 0, shortGain: Float = 1f, denoise: Int = 0) = photoGate(true, false, (n + nShort) * (frame.t + 0.45)) {
+        run post@{
             if (session == null || rawReader == null) return@post
             val total = n + nShort
             val hdr = if (nShort > 0) shortGain else 1f
@@ -743,7 +846,7 @@ class CameraController(private val ctx: Context) {
             }.onFailure { Log.e(TAG, "stackdebug", it) }
             val sharp = runCatching { Stacker.sharpness(img) }.getOrDefault(0f)
             // how much the phone turned while this frame was exposed (gyro, same clock as the sensor)
-            val t0 = res.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0L
+            val t0 = (res.get(CaptureResult.SENSOR_TIMESTAMP) ?: 0L) + module.tsOffset
             val t1 = t0 + (res.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L) + (res.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L)
             val shake = runCatching { shakeOf?.invoke(t0, t1) }.getOrNull()
             if (stackThumb == null) stackThumb = p.thumb
@@ -889,8 +992,9 @@ class CameraController(private val ctx: Context) {
     }
 
     /** Exposure bracketing: count frames spread by stepEv around the metered exposure. Shutter moves first, ISO when the shutter hits a limit. */
-    fun captureBracket(shot: Shot, fmt: Fmt, count: Int, stepEv: Double, deviceRot: Int) {
-        handler.post {
+    fun captureBracket(shot: Shot, fmt: Fmt, count: Int, stepEv: Double, deviceRot: Int) =
+        photoGate(needRaw(fmt), needJpeg(fmt), shot.t * count * Math.pow(2.0, (count - 1) / 2.0 * stepEv)) {
+        run post@{
             val s = session ?: return@post
             val list = ArrayList<CaptureRequest>()
             val half = (count - 1) / 2.0
@@ -906,8 +1010,9 @@ class CameraController(private val ctx: Context) {
                 if (tag.jpeg) inFlight.incrementAndGet()
                 list += req
             }
+            announce(list)
             try { s.captureBurst(list, stillCallback, handler) } catch (e: Exception) {
-                inFlight.set(0); main.post { onError?.invoke(e.message ?: "bracket") }
+                inFlight.set(0); notStarted.set(0); expoTotalNs = 0L; main.post { onError?.invoke(e.message ?: "bracket") }
             }
         }
     }
@@ -917,23 +1022,34 @@ class CameraController(private val ctx: Context) {
     /** A dummy prepare() sizes the persistent surface's buffers, as the session needs them configured. */
     private fun prepareRecorder() {
         val surf = recSurface ?: return
-        runCatching {
+        for (codec in intArrayOf(android.media.MediaRecorder.VideoEncoder.HEVC, android.media.MediaRecorder.VideoEncoder.H264)) {
+            videoCodec = codec
+            if (dummyPrepare(surf)) return
+        }
+    }
+    private var videoCodec = android.media.MediaRecorder.VideoEncoder.HEVC
+
+    private fun dummyPrepare(surf: Surface): Boolean {
+        return runCatching {
             val f = java.io.File(ctx.cacheDir, "dummy.mp4")
             val r = if (Build.VERSION.SDK_INT >= 31) android.media.MediaRecorder(ctx) else @Suppress("DEPRECATION") android.media.MediaRecorder()
             r.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
             r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
             r.setOutputFile(f.absolutePath)
-            r.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.HEVC)
+            r.setVideoEncoder(videoCodec)
             r.setVideoSize(videoSize.width, videoSize.height)
             r.setVideoFrameRate(videoFps)
             r.setInputSurface(surf)
             r.prepare(); r.release(); f.delete()
-        }.onFailure { Log.e(TAG, "dummy rec", it) }
+        }.onFailure { Log.e(TAG, "dummy rec", it) }.isSuccess
     }
 
     @SuppressLint("MissingPermission")
-    fun startRecording(deviceRot: Int, audio: Boolean, artist: String?) {
-        handler.post {
+    fun startRecording(deviceRot: Int, audio: Boolean, artist: String?) { handler.post { beginRecording(deviceRot, audio, artist) } }
+
+    @SuppressLint("MissingPermission")
+    private fun beginRecording(deviceRot: Int, audio: Boolean, artist: String?) {
+        run post@{
             if (recording || session == null || recSurface == null) return@post
             try {
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -951,7 +1067,7 @@ class CameraController(private val ctx: Context) {
                 r.setVideoSource(android.media.MediaRecorder.VideoSource.SURFACE)
                 r.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
                 r.setOutputFile(pfd.fileDescriptor)
-                r.setVideoEncoder(android.media.MediaRecorder.VideoEncoder.HEVC)
+                r.setVideoEncoder(videoCodec)
                 val px = videoSize.width.toLong() * videoSize.height
                 r.setVideoEncodingBitRate((px * videoFps * 0.12).toInt().coerceIn(8_000_000, 80_000_000))
                 r.setVideoFrameRate(videoFps)
@@ -965,25 +1081,145 @@ class CameraController(private val ctx: Context) {
                 r.setInputSurface(recSurface!!)
                 r.prepare()
                 recorder = r; recPfd = pfd; recUri = uri
-                recording = true
+                recording = true; recPaused = false
                 updatePreview()
                 r.start()
+                recKeptMs = 0L; recSince = android.os.SystemClock.elapsedRealtime()
+                main.post { onRecState?.invoke(true) }
             } catch (e: Exception) {
                 Log.e(TAG, "rec", e)
                 recording = false
                 recorder?.release(); recorder = null
                 recPfd?.close(); recPfd = null
                 recUri?.let { runCatching { ctx.contentResolver.delete(it, null, null) } }; recUri = null
-                main.post { onError?.invoke(ctx.getString(R.string.video_err, e.message ?: "")) }
+                main.post { onError?.invoke(ctx.getString(R.string.video_err, e.message ?: "")); onRecState?.invoke(false) }
+                if (photoVideo) endPhotoVideo()
             }
         }
     }
 
-    fun stopRecording() { handler.post { stopRecordingInternal(); updatePreview() } }
+    fun stopRecording() { handler.post { stopRecordingInternal(); if (photoVideo) endPhotoVideo() else updatePreview() } }
+
+    // ---------------- video in photo mode ----------------
+
+    /** a video is running (or starting) while the app stays in photo mode */
+    @Volatile var photoVideo = false; private set
+    /** the camera is away from the video for a photo it cannot take next to it */
+    @Volatile private var swapping = false
+    @Volatile private var recPaused = false
+    private var swapGen = 0
+    private var keepJpeg = false; private var keepRaw = false
+    private var recKeptMs = 0L; private var recSince = 0L
+    var onRecState: ((Boolean) -> Unit)? = null
+
+    /** length of the running recording without its pauses */
+    val recMs: Long get() = recKeptMs + if (recording && !recPaused) android.os.SystemClock.elapsedRealtime() - recSince else 0L
+
+    private fun hasOutputs(raw: Boolean, jpeg: Boolean) = !photoVideo || ((sessRaw || !raw) && (sessJpeg || !jpeg))
+    /** false while a photo needs the video paused: no hold-to-shoot then */
+    fun canShootBesideVideo(fmt: Fmt) = hasOutputs(needRaw(fmt), needJpeg(fmt))
+
+    /**
+     * Records in the photo framing (4:3). First choice is a session holding the video and the full-size photo outputs
+     * together; a phone that refuses gets the video alone and leaves it for the moment of each photo (photoGate).
+     */
+    fun startPhotoVideo(deviceRot: Int, audio: Boolean, artist: String?, wantRaw: Boolean) {
+        handler.post {
+            if (recording || photoVideo || swapping || videoMode || session == null || stackTotal > 0 || notStarted.get() > 0) return@post
+            val map = module.chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
+            val all = map.getOutputSizes(android.media.MediaRecorder::class.java).toList()
+            val fit = all.filter { it.width <= 1920 }.ifEmpty { all }
+            fun err(z: Size) = abs(z.width.toDouble() / z.height - 4.0 / 3)
+            val bestErr = fit.minOf { err(it) }
+            videoSize = fit.filter { err(it) < bestErr + 0.01 }.maxByOrNull { it.width.toLong() * it.height }!!
+            videoFps = 30
+            recSurface = android.media.MediaCodec.createPersistentInputSurface()
+            prepareRecorder()
+            photoVideo = true
+            previewTarget?.let { setPreviewExposure(it) }
+            val raw = wantRaw && rawReader != null
+            val tries = ArrayList<Pair<Boolean, Boolean>>()          // jpeg to raw
+            if (raw) tries += true to true
+            tries += true to false
+            if (raw) tries += false to true
+            tries += false to false
+            fun attempt(i: Int) {
+                if (i == tries.size) {
+                    main.post { onError?.invoke(ctx.getString(R.string.video_err, "")); onRecState?.invoke(false) }
+                    endPhotoVideo(); return
+                }
+                val (j, r) = tries[i]
+                configure(j, r, true, false, i < tries.size - 1, ok = { keepJpeg = j; keepRaw = r; beginRecording(deviceRot, audio, artist) }, fail = { attempt(i + 1) })
+            }
+            attempt(0)
+        }
+    }
+
+    /** back to the plain photo session; the surface goes once nothing uses it */
+    private fun endPhotoVideo() {
+        photoVideo = false
+        previewTarget?.let { setPreviewExposure(it) }
+        if (swapping) return                                     // the photo session is already there, swapBack tidies up
+        photoSession()
+    }
+
+    private fun photoSession() {
+        val old = recSurface; recSurface = null
+        configure(true, true, false, false, false, ok = { old?.release() }, fail = {
+            old?.release(); main.post { onError?.invoke(ctx.getString(R.string.cam_session_fail)) }
+        })
+    }
+
+    /** Runs [action] when the session has the outputs a photo needs, stepping out of the video if it must. */
+    private fun photoGate(raw: Boolean, jpeg: Boolean, seconds: Double, action: () -> Unit) {
+        handler.post {
+            if (hasOutputs(raw, jpeg)) { if (session != null) action(); return@post }
+            if (swapping || !recording) return@post
+            swapping = true
+            val g = ++swapGen
+            recKeptMs = recMs; recPaused = true
+            runCatching { recorder?.pause() }
+            configure(true, true, false, false, false, ok = {
+                val until = android.os.SystemClock.elapsedRealtime() + 1200
+                poll(g, { previewFrames >= 5 && (afMode != CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE || lastAf in intArrayOf(2, 4, 5, 6)) }, until) {
+                    action()
+                    val end = android.os.SystemClock.elapsedRealtime() + (seconds * 1500).toLong() + 8000
+                    poll(g, { notStarted.get() == 0 && pending.isEmpty() && pendingRaw.isEmpty() && stackQueue.isEmpty() && stackOut.get() == 0 }, end) { swapBack() }
+                }
+            }, fail = {
+                main.post { onError?.invoke(ctx.getString(R.string.cam_session_fail)) }
+                swapBack()
+            })
+        }
+    }
+
+    /** checks [cond] every 40 ms on the camera thread, goes on when it holds or time is up */
+    private fun poll(gen: Int, cond: () -> Boolean, until: Long, then: () -> Unit) {
+        if (gen != swapGen) return
+        if (cond() || android.os.SystemClock.elapsedRealtime() > until) { then(); return }
+        handler.postDelayed({ poll(gen, cond, until, then) }, 40)
+    }
+
+    private fun swapBack() {
+        if (!photoVideo) {                                       // recording was stopped meanwhile
+            swapping = false
+            if (sessRec || session == null) photoSession() else { recSurface?.release(); recSurface = null }
+            return
+        }
+        configure(keepJpeg, keepRaw, true, false, false, ok = {
+            runCatching { recorder?.resume() }.onFailure { Log.e(TAG, "resume", it) }
+            recSince = android.os.SystemClock.elapsedRealtime(); recPaused = false; swapping = false
+            updatePreview()
+        }, fail = {
+            swapping = false
+            stopRecordingInternal(); endPhotoVideo()
+        })
+    }
 
     private fun stopRecordingInternal() {
         if (!recording) return
         recording = false
+        main.post { onRecState?.invoke(false) }
         val ok = runCatching { recorder?.stop() }.isSuccess
         recorder?.release(); recorder = null
         recPfd?.close(); recPfd = null
@@ -1050,6 +1286,21 @@ class CameraController(private val ctx: Context) {
             Log.e(TAG, "write", e)
             cr.delete(uri, null, null)
             null
+        }
+    }
+
+    fun describe(): String = buildString {
+        append("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n$debugIds\n")
+        if (lastStill.isNotEmpty()) append("last photo: $lastStill\n")
+        for (m in modules) {
+            val c = m.chars
+            val raw = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.RAW_SENSOR)?.joinToString { "${it.width}x${it.height}" }
+            val keys = c.availableSessionKeys?.any { it.name == CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE.name } == true
+            append("\n[${m.id}] ${m.label}, level ${c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)}\n")
+            append("  ISO ${m.isoRange.lower}-${m.isoRange.upper}, shutter ${Fmt3.shutter(m.tMin)}-${Fmt3.shutter(m.tMax)}\n")
+            append("  lens stab ${c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.toList()}")
+            append(", video stab ${c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)?.toList()}${if (keys) " (session)" else ""}\n")
+            append("  RAW ${raw ?: "no"}, time source ${c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)}\n")
         }
     }
 

@@ -234,4 +234,10 @@
     <string name="stack_auto_max">自动：最多帧数</string>
     <string name="stack_custom_hint">帧数 2–100，或快门如 1/20、0.5</string>
     <string name="stack_all">按快门所需</string>
+    <string name="photo_video">不离开拍照模式录制视频</string>
+    <string name="rec_no_switch">先停止录像再切换镜头</string>
+    <string name="stab_lens">镜头防抖</string>
+    <string name="stab_lens_soft">镜头 + 短帧合成</string>
+    <string name="stab_soft_hint">手持长曝光会拍成一组短帧再合成；使用三脚架时只进行一次真实曝光。</string>
+    <string name="cam_info">相机信息</string>
 </resources>

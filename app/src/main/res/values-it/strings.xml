@@ -234,4 +234,10 @@
     <string name="stack_auto_max">Auto: al massimo fotogrammi</string>
     <string name="stack_custom_hint">Fotogrammi 2–100, o tempo come 1/20 o 0.5</string>
     <string name="stack_all">Quanti ne servono</string>
+    <string name="photo_video">Registra video senza uscire dalla modalità foto</string>
+    <string name="rec_no_switch">Ferma il video per cambiare obiettivo</string>
+    <string name="stab_lens">Stabilizzatore ottico</string>
+    <string name="stab_lens_soft">Ottico + unione di fotogrammi brevi</string>
+    <string name="stab_soft_hint">Una posa lunga a mano libera viene scattata come serie di fotogrammi brevi e unita. Sul treppiede si fa una sola posa vera.</string>
+    <string name="cam_info">Informazioni fotocamera</string>
 </resources>

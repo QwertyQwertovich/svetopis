@@ -234,4 +234,10 @@
     <string name="stack_auto_max">Auto : images au plus</string>
     <string name="stack_custom_hint">Images 2–100, ou une pose comme 1/20 ou 0.5</string>
     <string name="stack_all">Autant qu\'il faut</string>
+    <string name="photo_video">Filmer sans quitter le mode photo</string>
+    <string name="rec_no_switch">Arrêtez la vidéo pour changer d’objectif</string>
+    <string name="stab_lens">Stabilisateur optique</string>
+    <string name="stab_lens_soft">Optique + fusion d’images courtes</string>
+    <string name="stab_soft_hint">Une pose longue à main levée est prise en série d’images courtes puis fusionnée. Sur trépied, une seule vraie pose est faite.</string>
+    <string name="cam_info">Infos sur la caméra</string>
 </resources>
